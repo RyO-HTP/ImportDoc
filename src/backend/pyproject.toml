@@ -17,6 +17,7 @@ dependencies = [
     "xlrd>=2.0.1",
     "openpyxl>=3.1",
     "python-multipart>=0.0.12",
+    "pycountry>=24.6.1",
 ]
 
 [project.optional-dependencies]

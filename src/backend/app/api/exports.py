@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,13 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import record_audit
 from ..deps import get_llm, get_settings, get_session
-from ..models import Document, ExportJob, ExtractedField, LineItem, Party, ResolvedField, Shipment
+from ..models import Document, DocumentSection, ExportJob, ExtractedField, LineItem, Party, ResolvedField, Shipment
+from ..services.consistency import consistency_report, run_consistency_check
 from ..services.declaration import (
     build_new_draft_payload,
     build_reference_comparison,
     build_reference_mirror_payload,
 )
 from ..services.resolution import resolve_shipment
+from ..services.section_details import stored_section_pages
 from ..services.target_catalog import load_target_catalog
 from ..services.export_tokhai import TOKHAI_TEMPLATE_VERSION, write_tokhai_export
 from ..services.linegroup import group_line_items
@@ -257,6 +260,10 @@ async def create_export(
         raise HTTPException(404, "Không tìm thấy shipment")
 
     export_dir = settings.data_dir.parent / "exports" / shipment.code
+    await run_consistency_check(session, None, shipment_id)
+    cross_check = await consistency_report(session, shipment_id)
+    if cross_check["stale"]:
+        raise HTTPException(409, "Dữ liệu nguồn đã thay đổi trong khi đối chiếu. Hãy xuất lại.")
 
     if body.template_version == VERIFY_TEMPLATE_VERSION:
         preview = await verify_preview(shipment_id, session)
@@ -264,7 +271,8 @@ async def create_export(
             raise HTTPException(422, "Lô hàng chưa có dữ liệu trích xuất để đối chiếu.")
         try:
             verify_outcome = write_verify_export(
-                shipment.code, preview["rows"], template_version=body.template_version, export_dir=export_dir
+                shipment.code, preview["rows"], template_version=body.template_version, export_dir=export_dir,
+                consistency=cross_check,
             )
         except ExportError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -301,6 +309,7 @@ async def create_export(
                     template_version=body.template_version,
                     export_dir=export_dir,
                     mode_label="REFERENCE_MIRROR",
+                    consistency=cross_check,
                 )
             else:
                 # NEW_DRAFT and REFERENCE_COMPARE both start from a fresh resolution,
@@ -326,6 +335,7 @@ async def create_export(
                     export_dir=export_dir,
                     requested_mode="FINAL" if body.normalized_mode == "FINAL" else None,
                     required_keys=load_target_catalog(body.template_version).required_keys(),
+                    consistency=cross_check,
                 )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -348,6 +358,7 @@ async def create_export(
             line_payload,
             template_version=body.template_version,
             export_dir=export_dir,
+            consistency=cross_check,
         )
     except ExportError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -400,6 +411,13 @@ async def verify_preview(shipment_id: int, session: AsyncSession = Depends(get_s
     docs = (
         await session.execute(select(Document).where(Document.shipment_id == shipment_id).order_by(Document.id))
     ).scalars().all()
+    page_metadata = defaultdict(list)
+    sections = (await session.scalars(
+        select(DocumentSection).join(Document, DocumentSection.document_id == Document.id)
+        .where(Document.shipment_id == shipment_id).order_by(DocumentSection.page_start)
+    )).all()
+    for section in sections:
+        page_metadata[section.document_id].extend(stored_section_pages(section))
     documents = []
     rows: list[dict] = []
     for doc in docs:
@@ -442,6 +460,7 @@ async def verify_preview(shipment_id: int, session: AsyncSession = Depends(get_s
                 "error": doc.error,
                 "page_count": doc.page_count,
                 "has_text_layer": doc.has_text_layer,
+                "pages": page_metadata[doc.id],
                 "fields": doc_rows,
             }
         )

@@ -4,6 +4,8 @@ import inspect
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends
+from fastapi import HTTPException, Request
+from .models import Shipment
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,8 +30,13 @@ def get_llm() -> LLMClient:
     return _state["llm"]
 
 
-async def get_session() -> AsyncSession:
+async def get_session(request: Request) -> AsyncSession:
     async with sessionmaker()() as session:
+        shipment_id = request.path_params.get("shipment_id")
+        if shipment_id is not None and str(shipment_id).isdecimal():
+            status = await session.scalar(select(Shipment.status).where(Shipment.id == int(shipment_id)))
+            if status == "DELETED":
+                raise HTTPException(404, "Không tìm thấy lô hàng")
         yield session
 
 

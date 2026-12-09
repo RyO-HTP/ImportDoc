@@ -135,6 +135,33 @@ async def test_run_process_job_reports_failure(job_db, monkeypatch):
         assert job.error and "999" in job.error
 
 
+async def test_handled_document_failure_is_visible_when_job_finishes(job_db, monkeypatch):
+    from app.models import Document, Shipment
+    from app.services import job_runner, pipeline
+
+    async def handled_failure(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(pipeline, "process_document", handled_failure)
+    async with job_db() as session:
+        shipment = Shipment(code="MISSING-LLM", status="PROCESSING")
+        session.add(shipment)
+        await session.flush()
+        doc = Document(shipment_id=shipment.id, filename="invoice.pdf", file_ext=".pdf", storage_path="/tmp/invoice.pdf",
+                       checksum="fixture", status="FAILED", error="Cổng AI trả HTTP 502.")
+        session.add(doc)
+        await session.flush()
+        session.add(Job(kind="PROCESS_DOCUMENTS", payload={"shipment_id": shipment.id, "document_ids": [doc.id]},
+                        idempotency_key="handled-failure"))
+    job_id = await worker.claim_job()
+    assert await job_runner.run_process_job(job_id, llm=None) is True
+    await worker._finish_job(job_id, failed=False)
+    async with job_db() as session:
+        job = await session.get(Job, job_id)
+        assert job.status == "DONE"
+        assert job.error == "1/1 chứng từ xử lý thất bại. Cổng AI trả HTTP 502."
+
+
 async def test_run_process_job_tracks_document_progress(job_db, monkeypatch):
     from app.services import job_runner, pipeline
 

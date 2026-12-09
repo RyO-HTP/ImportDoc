@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+
+import pycountry
 
 MONTHS = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -10,7 +15,7 @@ MONTHS = {
 
 CURRENCY_ALIASES = {
     "USD": "USD", "US$": "USD", "U.S.$": "USD", "U.S. DOLLARS": "USD", "US DOLLARS": "USD",
-    "UNITED STATES DOLLAR": "USD", "DOLLAR": "USD", "DOLLARS": "USD", "美金": "USD", "美元": "USD",
+    "UNITED STATES DOLLAR": "USD", "美金": "USD", "美元": "USD",
     "VND": "VND", "VNĐ": "VND", "VIETNAM DONG": "VND", "人民币": "CNY", "CNY": "CNY", "RMB": "CNY",
     "元": "CNY", "EUR": "EUR", "EURO": "EUR", "欧元": "EUR", "HKD": "HKD", "港币": "HKD",
 }
@@ -22,6 +27,12 @@ UNIT_ALIASES = {
     "PCS": "pcs", "PIECE": "pcs", "PIECES": "pcs", "件": "pcs",
     "PALLETS": "pallets", "PLT": "pallets", "托盘": "pallets",
     "CTNS": "cartons", "CARTONS": "cartons", "纸箱": "cartons",
+    "CTN": "cartons", "CARTON": "cartons", "XCT": "cartons",
+    "PCE": "pcs", "H87": "pcs", "PC": "pcs",
+    "SET": "sets", "SETS": "sets", "BUNDLE": "bundles", "BUNDLES": "bundles",
+    "PALLET": "pallets", "PKG": "packages", "PKGS": "packages", "PACKAGE": "packages",
+    "KGM": "kg", "MTQ": "m³", "TNE": "t", "LBR": "lb", "LB": "lb", "LBS": "lb",
+    "MBF": "MBF",
 }
 
 
@@ -71,7 +82,7 @@ def normalize_date(value: str | None) -> str | None:
             return _iso(y, b, a)
         if b > 12:
             return _iso(y, a, b)
-        return _iso(y, b, a)  # default to day-first (VN/CN convention)
+        return _iso(y, b, a) if a == b else None
     return None
 
 
@@ -83,9 +94,88 @@ def _month(token: str) -> int | None:
 
 
 def _iso(year: int, month: int, day: int) -> str | None:
-    if not (1 <= month <= 12 and 1 <= day <= 31 and 1900 <= year <= 2200):
+    if not 1900 <= year <= 2200:
         return None
-    return f"{year:04d}-{month:02d}-{day:02d}"
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def _country_key(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value.upper().replace("Đ", "D"))
+    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in text if not unicodedata.combining(c))))
+
+
+@lru_cache(maxsize=1)
+def _country_index() -> dict[str, str]:
+    # Names and alpha-2/alpha-3 come from the ISO data package. No fuzzy lookup.
+    aliases = {
+        "VIET NAM": "VN", "VIETNAM": "VN", "HOA KY": "US", "MY": "US", "U S A": "US",
+        "TRUNG QUOC": "CN", "PR CHINA": "CN", "P R CHINA": "CN", "中国": "CN",
+        "DAI LOAN": "TW", "TAIWAN": "TW", "NHAT BAN": "JP", "HAN QUOC": "KR",
+        "HONG KONG SAR": "HK", "MACAU": "MO", "THAI LAN": "TH", "UK": "GB", "U K": "GB",
+        "NGA": "RU", "DUC": "DE", "PHAP": "FR", "AN DO": "IN", "UC": "AU",
+        "SOUTH KOREA": "KR", "NORTH KOREA": "KP", "LAOS": "LA",
+    }
+    index: dict[str, set[str]] = {}
+    for country in pycountry.countries:
+        for name in (country.alpha_2, country.alpha_3, country.name,
+                     getattr(country, "official_name", ""), getattr(country, "common_name", "")):
+            if name:
+                index.setdefault(_country_key(name), set()).add(country.alpha_2)
+    result = {key: next(iter(codes)) for key, codes in index.items() if len(codes) == 1}
+    # Direct ISO identifiers take priority over localized abbreviations (MY, UC).
+    return {**aliases, **result}
+
+
+def normalize_country(value: str | None) -> str | None:
+    return _country_index().get(_country_key(value)) if value else None
+
+
+_TRADE_NUMBER = re.compile(
+    r"^(?P<before>[A-Z]{3}|US\$|[€$£¥])?\s*(?P<number>[+-]?[0-9][0-9., \u00a0\u202f]*)"
+    r"\s*(?P<after>[A-Z]{1,8}|M[³3]|[€$£¥])?$", re.I,
+)
+
+
+def _trade_token(value: str | None) -> tuple[str, str]:
+    raw = unicodedata.normalize("NFKC", value or "").strip().replace("−", "-")
+    negative = raw.startswith("(") and raw.endswith(")")
+    match = _TRADE_NUMBER.fullmatch(raw[1:-1].strip() if negative else raw)
+    if not match:
+        return "", ""
+    token = match["number"].strip()
+    if " " in token:
+        if not re.fullmatch(r"[+-]?\d{1,3}(?: \d{3})+(?:[.,]\d+)?", token):
+            return "", ""
+        token = token.replace(" ", "")
+    if len(token) > 48 or (negative and token.startswith(("+", "-"))):
+        return "", ""
+    return ("-" + token if negative else token), match["after"] or ""
+
+
+def _trade_readings(value: str | None) -> dict[str, Decimal]:
+    token, _ = _trade_token(value)
+    if not token:
+        return {}
+    readings = {}
+    for grouping, decimal, locale in ((",", ".", "period_decimal"), (".", ",", "comma_decimal")):
+        group, sep = re.escape(grouping), re.escape(decimal)
+        if re.fullmatch(rf"[+-]?(?:[0-9]+|[0-9]{{1,3}}(?:{group}[0-9]{{3}})+)(?:{sep}[0-9]+)?", token):
+            readings[locale] = Decimal(token.replace(grouping, "").replace(decimal, "."))
+    return readings
+
+
+def infer_trade_locale(values) -> str | None:
+    decisive = {next(iter(parsed)) for value in values if len(parsed := _trade_readings(value)) == 1}
+    return next(iter(decisive)) if len(decisive) == 1 else None
+
+
+def parse_trade_decimal(value: str | None, locale: str | None = None) -> Decimal | None:
+    readings = _trade_readings(value)
+    unique = set(readings.values())
+    return next(iter(unique)) if len(unique) == 1 else readings.get(locale)
 
 
 # Strict Vietnamese thousands grouping with TWO or more dot groups
@@ -177,7 +267,7 @@ def normalize_currency(value: str | None) -> str | None:
     if not value:
         return None
     key = str(value).strip().upper()
-    return CURRENCY_ALIASES.get(key) or (key if re.fullmatch(r"[A-Z]{3}", key) else None)
+    return CURRENCY_ALIASES.get(key) or (key if pycountry.currencies.get(alpha_3=key) else None)
 
 
 def normalize_unit(value: str | None) -> str | None:
@@ -204,9 +294,7 @@ def normalize_volume_cbm(value: str | None) -> tuple[Decimal | None, str | None]
 
 
 def number_to_str(value: Decimal | None) -> str | None:
-    if value is None:
+    if value is None or not value.is_finite():
         return None
-    normalized = value.normalize()
-    if normalized == normalized.to_integral_value():
-        return str(normalized.quantize(Decimal(1)))
-    return format(normalized, "f")
+    raw = format(value, "f")
+    return raw.rstrip("0").rstrip(".") if "." in raw else raw

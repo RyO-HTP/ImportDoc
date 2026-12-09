@@ -12,7 +12,7 @@ from ..audit import record_audit
 from ..models import DocumentSection, ExtractionRevision, ExtractedField, Job, LineItem, Party, Document, DocumentParty, Shipment
 from .constants import IngestError
 from .duplicates import detect_duplicates
-from .extract import DECLARATION_LINE_OFFSET, ExtractionService
+from .extract import ExtractionService, order_extracted_rows
 from .flags import legacy_declaration_mirror_enabled
 from .ingest import compute_checksum, normalize_doc_type, parse_document
 from .page_router import build_page_manifests
@@ -93,6 +93,13 @@ async def process_document(
         else:
             doc.doc_type = normalize_doc_type(doc.doc_type)
         sections = classification.sections or await _sections_for_document(doc, path, parsed, doc.doc_type)
+        if doc.doc_type_source == "USER" and len(sections) == 1:
+            section = sections[0]
+            section["section_type"] = doc.doc_type
+            section["classification_state"] = "CLASSIFIED"
+            section["classification_evidence"] = "Loại chứng từ do người dùng xác nhận"
+            for page in section.get("page_metadata", ()):
+                page["doc_type"] = doc.doc_type
         await _replace_sections(session, doc, sections)
         # The section/summary writes above opened this session's SQLite write
         # transaction. Commit it NOW: the extraction phase below awaits LLM calls that
@@ -105,6 +112,7 @@ async def process_document(
         rows = await service.extract_sections(
             doc.filename, path, parsed["pages"], sections, doc.doc_type, parsed["grid"]
         )
+        rows = order_extracted_rows(rows)
 
         # Report PERSISTING before anything in this session touches the database again:
         # the revision row below opens the write transaction, and the stage insert runs
@@ -278,6 +286,7 @@ async def _replace_sections(session: AsyncSession, doc: Document, sections: list
                 section_type=section.get("section_type") or "UNKNOWN",
                 classification_state=section.get("classification_state") or "UNKNOWN",
                 classification_evidence=section.get("classification_evidence") or "",
+                page_metadata=section.get("page_metadata"),
                 text_chars=int(section.get("text_chars") or 0),
             )
         )
@@ -339,6 +348,7 @@ async def _clear_extraction(session: AsyncSession, doc: Document):
                     "source_row_index": f.source_row_index,
                     "container_no": f.container_no,
                     "evidence_state": f.evidence_state,
+                    "number_locale": f.number_locale,
                 }
             )
 
@@ -385,7 +395,9 @@ async def _persist(
         await session.execute(select(DocumentSection).where(DocumentSection.document_id == doc.id))
     ).scalars().all()
 
-    def section_id_for(page: int | None) -> int | None:
+    def section_id_for(page: int | None, section_start: int | None = None) -> int | None:
+        if section_start is not None:
+            return next((section.id for section in section_rows if section.page_start == section_start), None)
         if page is None:
             return None
         for section in section_rows:
@@ -411,14 +423,32 @@ async def _persist(
     await session.flush()
 
     preserved = preserved or []
-    preserved_by_key: dict[tuple[str, int | None], dict] = {
-        (p["field_key"], p["line_seq"]): p for p in preserved
-    }
-    written: set[tuple[str, int | None]] = set()
+    reviews_for_row: dict[int, dict] = {}
+    unattached = []
+    for review in preserved:
+        matches = [
+            row for row in rows if row.field_key == review["field_key"]
+            and (row.line_index is None) == (review["line_seq"] is None)
+            and (not review["section_type"] or review["section_type"] == row.section_type)
+        ]
+        if review["cell_ref"]:
+            matches = [row for row in matches if row.cell_ref == review["cell_ref"]]
+        elif review["page"] is not None:
+            matches = [row for row in matches if row.page == review["page"]]
+        if review["line_seq"] is not None and review["source_row_index"] is not None:
+            matches = [row for row in matches if row.source_row_index == review["source_row_index"]
+                       and (not review["container_no"] or row.container_no == review["container_no"])]
+        elif review["line_seq"] is not None:
+            matches = [row for row in matches if row.line_index == review["line_seq"]
+                       and row.raw_value == review["raw_value"]]
+        exact = [row for row in matches if row.raw_value == review["raw_value"]]
+        selected = exact or matches
+        if len(selected) == 1 and id(selected[0]) not in reviews_for_row:
+            reviews_for_row[id(selected[0])] = review
+        else:
+            unattached.append(review)
 
-    def emit(field_key: str, row, item: LineItem | None, line_seq: int | None) -> None:
-        key = (field_key, line_seq)
-        review = preserved_by_key.get(key)
+    def emit(field_key: str, row, item: LineItem | None, review: dict | None) -> None:
         value_raw = row.raw_value if row is not None else None
         value_norm = row.normalized_value if row is not None else None
         unit = row.unit if row is not None else None
@@ -448,65 +478,67 @@ async def _persist(
                 grounding_verified=grounding,
                 review_status=review_status,
                 critical=row.critical if row is not None else bool((review or {}).get("critical")),
-                section_id=section_id_for(row.page if row is not None else (review or {}).get("page")),
+                section_id=section_id_for(row.page if row is not None else (review or {}).get("page"),
+                                          row.section_start if row is not None else None),
                 section_type=(row.section_type if row is not None else (review or {}).get("section_type")),
                 source_row_index=(row.source_row_index if row is not None else (review or {}).get("source_row_index")),
                 container_no=(row.container_no if row is not None else (review or {}).get("container_no")),
                 evidence_state=(row.evidence_state if row is not None else (review or {}).get("evidence_state")),
+                number_locale=(row.number_locale if row is not None else (review or {}).get("number_locale")),
             )
         )
-        written.add(key)
 
     mirrored_attrs = {"no", "description", "quantity", "unit_price", "amount", "unit", "spec", "currency"}
+    mirror_rows = {}
+    for row in rows:
+        attr = row.field_key.partition(".")[2]
+        if row.line_index is None or attr not in mirrored_attrs or not row.field_key.startswith(("line.", "goods.")):
+            continue
+        mirror_key = (row.line_index, attr)
+        previous = mirror_rows.get(mirror_key)
+        score = (id(row) in reviews_for_row, row.normalized_value is not None, row.grounding_verified)
+        if previous is None or score > (id(previous) in reviews_for_row, previous.normalized_value is not None,
+                                        previous.grounding_verified):
+            mirror_rows[mirror_key] = row
     for row in rows:
         item = None
-        line_seq: int | None = None
         if row.line_index is not None:
             if row.field_key.startswith("goods_tax."):
                 item = line_ids.get(row.line_index // GOODS_TAX_ENCODING)
             elif not row.field_key.startswith(NO_LINE_ITEM_PREFIXES):
                 item = line_ids.get(row.line_index)
-            line_seq = row.line_index
-        if item is not None and row.field_key.split(".", 1)[0] in {"line", "goods"}:
+        review = reviews_for_row.get(id(row))
+        normalized = review["normalized_value"] if review is not None else row.normalized_value
+        if item is not None and mirror_rows.get((row.line_index, row.field_key.partition(".")[2])) is row:
             # Only the review-store families mirror onto LineItem columns; tax families
             # (tax.*, goods_tax.*) must never clobber quantity/amount of the goods line.
             attr = row.field_key.split(".", 1)[1]
             if attr not in mirrored_attrs:
                 pass
             elif attr == "no":
-                item.seq = int(row.normalized_value) if (row.normalized_value or "").isdigit() else item.seq
+                item.seq = int(normalized) if (normalized or "").isdigit() else item.seq
             elif attr == "description":
-                item.description = row.normalized_value
+                item.description = normalized
                 item.raw_description = row.raw_value
             elif attr == "quantity":
-                item.quantity = _dec(row.normalized_value)
+                item.quantity = _dec(normalized)
                 item.unit = row.unit or item.unit
             elif attr == "unit_price":
-                item.unit_price = _dec(row.normalized_value)
+                item.unit_price = _dec(normalized)
             elif attr == "amount":
-                item.amount = _dec(row.normalized_value)
+                item.amount = _dec(normalized)
             elif attr == "unit":
-                item.unit = row.normalized_value
+                item.unit = normalized
             elif attr == "spec":
-                item.spec = row.normalized_value
+                item.spec = normalized
             elif attr == "currency":
-                item.currency = row.normalized_value
-        emit(row.field_key, row, item, line_seq)
+                item.currency = normalized
+        emit(row.field_key, row, item, review)
 
     # A reviewed field whose source row no longer exists still belongs to the record:
     # recreate it so a retry cannot silently drop the reviewer's decision.
-    seq_to_item = {item.seq: item for item in line_ids.values()}
-    for (field_key, line_seq), review in preserved_by_key.items():
-        if (field_key, line_seq) in written:
-            continue
-        item = None
-        if line_seq is not None:
-            item = seq_to_item.get(line_seq)
-            if item is None and line_seq >= DECLARATION_LINE_OFFSET:
-                # A re-run may group the file differently (bundle vs single document),
-                # shifting declaration rows by the offset; keep the review attached.
-                item = seq_to_item.get(line_seq % DECLARATION_LINE_OFFSET)
-        emit(field_key, None, item, item.seq if item is not None else line_seq)
+    for review in unattached:
+        emit(review["field_key"], None, None, review)
     await session.flush()
 
 

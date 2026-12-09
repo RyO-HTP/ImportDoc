@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { formatApiTimestamp } from "../api/timestamps";
 import type { ShipmentStatus, ShipmentSummary } from "../api/types";
 import {
   Button,
@@ -27,16 +28,6 @@ const STATUS_OPTIONS: { value: "" | ShipmentStatus; label: string }[] = [
   { value: "EXPORTED", label: "EXPORTED" },
 ];
 
-const dateFormatter = new Intl.DateTimeFormat("vi-VN", {
-  dateStyle: "short",
-  timeStyle: "short",
-});
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : dateFormatter.format(d);
-}
-
 function useDebounced<T>(value: T, delay = 250): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -50,6 +41,11 @@ const CARD = "rounded-lg border border-hairline bg-canvas";
 const CELL = "py-4 pr-3 align-top";
 
 function ShipmentRow({ shipment }: { shipment: ShipmentSummary }) {
+  const cache = useQueryClient();
+  const removal = useMutation({
+    mutationFn: () => api.deleteShipment(shipment.id),
+    onSuccess: () => cache.invalidateQueries({ queryKey: ["shipments"] }),
+  });
   const critical = shipment.critical_unreviewed > 0;
 
   return (
@@ -73,7 +69,7 @@ function ShipmentRow({ shipment }: { shipment: ShipmentSummary }) {
       <td className={`${CELL} type-body text-right tabular-nums text-ink-80`}>{shipment.document_count}</td>
       <td className={`${CELL} type-body text-right tabular-nums text-ink-80`}>{shipment.extracted_count}</td>
       <td className={`${CELL} type-caption whitespace-nowrap tabular-nums text-ink-48`}>
-        {formatDate(shipment.created_at)}
+        {formatApiTimestamp(shipment.created_at)}
       </td>
       <td className={`${CELL} pr-6 text-right`}>
         {critical ? (
@@ -81,6 +77,22 @@ function ShipmentRow({ shipment }: { shipment: ShipmentSummary }) {
         ) : (
           <span className="type-caption text-ink-48">—</span>
         )}
+      </td>
+      <td className={CELL}>
+        <div className="flex items-center gap-4 whitespace-nowrap">
+          <Link to={`/shipments/${shipment.id}/upload?mode=append`} aria-label={`Bổ sung tệp cho lô ${shipment.code}`}
+            className="type-caption text-action hover:underline active:opacity-70">
+            Bổ sung tệp
+          </Link>
+          <button type="button" aria-label={`Xóa lô ${shipment.code}`}
+            className="type-caption text-red-700 disabled:opacity-40"
+            disabled={shipment.status === "PROCESSING" || removal.isPending}
+            title={shipment.status === "PROCESSING" ? "Chờ xử lý xong để xóa" : undefined}
+            onClick={() => {
+              if (window.confirm(`Xóa lô ${shipment.code} khỏi danh sách? Chứng từ vẫn được lưu trong hệ thống.`)) removal.mutate();
+            }}>{removal.isPending ? "Đang xóa…" : "Xóa"}</button>
+        </div>
+        {removal.isError && <p role="alert">{removal.error.message}</p>}
       </td>
     </tr>
   );
@@ -275,6 +287,7 @@ export default function ShipmentsPage() {
                       <TableHeadCell align="right">Đã trích xuất</TableHeadCell>
                       <TableHeadCell>Thời gian tạo</TableHeadCell>
                       <TableHeadCell align="right">Xem lại</TableHeadCell>
+                      <TableHeadCell>Thao tác</TableHeadCell>
                     </tr>
                   }
                 >

@@ -32,3 +32,15 @@ def test_normalize_bbox_clamps_to_page():
     assert normalize_bbox([0, 0, 100, 200], 100, 200) == [0.0, 0.0, 1.0, 1.0]
     assert normalize_bbox([-50, 0, 150, 100], 100, 200) == [0.0, 0.0, 1.0, 0.5]
     assert normalize_bbox(None, 100, 200) is None
+
+
+def test_quote_index_keeps_ambiguous_overlaps_and_token_boundaries():
+    from app.services.llm import PageWordIndex
+
+    words = [{"text": token, "x0": i, "top": 0, "x1": i + 1, "bottom": 1}
+             for i, token in enumerate(("AB", "AB", "ab", "USD", "230"))]
+    index = PageWordIndex(words)
+    assert index.locate("ab ab", unique=True) is None
+    assert index.locate("ab ab") == [0, 0, 2, 1]
+    assert index.locate("ab   USD\n230", unique=True) == [2, 0, 5, 1]
+    assert index.locate("23", unique=True) is None

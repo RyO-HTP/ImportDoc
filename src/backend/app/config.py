@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,21 @@ from pydantic import BaseModel
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yml"
+
+DEFAULT_PARALLEL_DOCUMENTS = 4
+MAX_PARALLEL_LIMIT = 8
+
+
+def parallel_limit() -> int:
+    """Worker concurrency budget shared by document processing and model requests."""
+    try:
+        wanted = int(os.environ.get("MAX_PARALLEL_DOCUMENTS") or DEFAULT_PARALLEL_DOCUMENTS)
+    except ValueError:
+        logging.getLogger(__name__).warning("Invalid MAX_PARALLEL_DOCUMENTS; using %s", DEFAULT_PARALLEL_DOCUMENTS)
+        return DEFAULT_PARALLEL_DOCUMENTS
+    if wanted > MAX_PARALLEL_LIMIT:
+        logging.getLogger(__name__).warning("MAX_PARALLEL_DOCUMENTS=%s clamped to %s", wanted, MAX_PARALLEL_LIMIT)
+    return min(MAX_PARALLEL_LIMIT, max(1, wanted))
 
 
 class LLMSettings(BaseModel):

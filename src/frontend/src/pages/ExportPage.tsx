@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { formatApiTimestamp } from "../api/timestamps";
 import type { DocumentExtraction, ExportSummary, FieldRow, LineItemRow, TemplatePreviewResponse } from "../api/types";
 import {
   Button,
@@ -25,16 +26,6 @@ const DEFAULT_TEMPLATE = "tokhai_import_v1";
 
 type TemplateRow = Awaited<ReturnType<typeof api.listTemplates>>[number];
 type CreateExportResult = Awaited<ReturnType<typeof api.createExport>>;
-
-const dateFormatter = new Intl.DateTimeFormat("vi-VN", {
-  dateStyle: "short",
-  timeStyle: "short",
-});
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : dateFormatter.format(d);
-}
 
 const TRANSPORT_KEYS: { key: string; label: string }[] = [
   { key: "transport.volume_cbm", label: "Thể tích (CBM)" },
@@ -360,9 +351,6 @@ function ResultPanel({ result, onReset }: { result: CreateExportResult; onReset:
         <ButtonLink href={api.exportDownloadUrl(result.id)} variant="primary" download>
           Tải file Excel
         </ButtonLink>
-        <ButtonLink href={api.exportReportUrl(result.id)} variant="secondary">
-          Xem báo cáo đối soát
-        </ButtonLink>
         <Button variant="ghost" onClick={onReset}>
           Tạo bản khác
         </Button>
@@ -397,7 +385,7 @@ function HistoryTable({ exports }: { exports: ExportSummary[] }) {
             </td>
             <td className={`${CELL} pt-4 pb-4 type-caption text-ink-80`}>{row.template_version}</td>
             <td className={`${CELL} pt-4 pb-4 type-caption whitespace-nowrap tabular-nums text-ink-48`}>
-              {formatDate(row.created_at)}
+              {formatApiTimestamp(row.created_at)}
             </td>
             <td className={`${CELL} pt-4 pb-4 text-right type-body tabular-nums`}>
               {row.warnings.length > 0 ? (

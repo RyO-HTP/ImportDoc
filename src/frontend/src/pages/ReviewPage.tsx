@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { DocumentExtraction, FieldRow, GridSheet, TemplateCell } from "../api/types";
+import type { ConsistencySource, ConsistencyValue, DocumentExtraction, DocumentSection, FieldRow, GridSheet, TemplateCell } from "../api/types";
 import { DocumentSource } from "../components/DocumentViewer";
 import ConsistencyPanel from "../components/ConsistencyPanel";
-import type { ConsistencyValue } from "../api/types";
+import DossierAlerts from "../components/DossierAlerts";
+import ReviewSearch, { reviewFieldTerms, reviewSearch } from "../components/ReviewSearch";
+import { documentTypeLabel } from "../api/documentTypes";
+import { rowsForDocument, type ReviewFieldRow } from "./extractionPresentation";
 import {
   Button,
   Callout,
@@ -25,10 +28,13 @@ const DEFAULT_TEMPLATE = "tokhai_import_v1";
 
 interface EvidenceTarget {
   documentId: number;
+  fieldId?: number;
   page: number | null;
   bbox: number[] | null;
   cellRef: string | null;
   label: string;
+  searchText?: string | null;
+  fieldKey?: string | null;
 }
 
 const columnToIndex = (letters: string): number =>
@@ -193,66 +199,83 @@ function TemplateSheetTable({ sheet, cells, selectedField, onValueClick }: Templ
   );
 }
 
-interface ReviewFieldRow {
-  key: string;
-  field: FieldRow | null;
-  label: string;
-  value: string;
-  unit: string | null;
-  page: number | null;
-  cellRef: string | null;
-  scope: string | null;
-}
-
-function rowsForDocument(doc: DocumentExtraction): ReviewFieldRow[] {
-  const own: ReviewFieldRow[] = doc.fields.map((field) => ({
-    key: `field-${field.id}`,
-    field,
-    label: field.label_vi,
-    value: field.normalized_value ?? field.raw_value ?? "",
-    unit: field.unit,
-    page: field.page,
-    cellRef: field.cell_ref,
-    scope: null,
-  }));
-  const lineItems: ReviewFieldRow[] = doc.line_items.flatMap((item) =>
-    item.fields.map((field) => ({
-      key: `line-${item.seq}-${field.id}`,
-      field,
-      label: field.label_vi,
-      value: field.normalized_value ?? field.raw_value ?? "",
-      unit: field.unit,
-      page: field.page,
-      cellRef: field.cell_ref,
-      scope: `Dòng hàng ${item.seq}`,
-    })),
-  );
-  return [...own, ...lineItems];
-}
-
 function reviewTone(field: FieldRow | null): Tone {
   if (field === null) return "red";
   if (field.review_status === "CONFIRMED") return "green";
-  return field.critical ? "red" : "gray";
+  if (field.review_status === "EDITED") return "green";
+  if (field.review_status === "NEEDS_REVIEW" || (field.critical && !field.grounding_verified))
+    return field.critical ? "red" : "amber";
+  return "gray";
 }
 
 function reviewLabel(field: FieldRow | null): string {
   if (field === null) return "Cần xem lại";
   if (field.review_status === "CONFIRMED") return "Đã xác nhận";
-  return field.critical ? "Cần xem lại" : "Chưa xem";
+  if (field.review_status === "EDITED") return "Đã chỉnh sửa";
+  const tone = reviewTone(field);
+  if (tone === "red" || tone === "amber") return "Cần xem lại";
+  return field.grounding_verified ? "Đã khớp nguồn" : "Chưa xem";
 }
+
+type PrintedHsCode = NonNullable<DocumentExtraction["printed_hs_codes"]>[number];
 
 interface ExtractionViewerProps {
   doc: DocumentExtraction | null;
-  selectedField: string | null;
+  selectedFieldId?: number;
   maximized?: boolean;
   onToggleMaximize?: () => void;
   onRowClick: (row: ReviewFieldRow) => void;
+  onSectionClick: (section: DocumentSection) => void;
+  onPrintedHsClick: (code: PrintedHsCode) => void;
 }
 
-function ExtractionViewer({ doc, selectedField, maximized = false, onToggleMaximize, onRowClick }: ExtractionViewerProps) {
+function ExtractionViewer({ doc, selectedFieldId, maximized = false, onToggleMaximize, onRowClick, onSectionClick, onPrintedHsClick }: ExtractionViewerProps) {
+  const [search, setSearch] = useState("");
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const matchesSearch = reviewSearch(search);
   const rows = useMemo(() => (doc ? rowsForDocument(doc) : []), [doc]);
-  const openCount = rows.filter((row) => reviewTone(row.field) === "red").length;
+  const sections = doc?.sections ?? [];
+  const bySection = new Map(sections.map((section) => [section.id, { section, rows: [] as ReviewFieldRow[] }]));
+  const unassigned: ReviewFieldRow[] = [];
+  for (const row of rows) {
+    const group = row.field?.section_id != null ? bySection.get(row.field.section_id) : undefined;
+    (group?.rows ?? unassigned).push(row);
+  }
+  const groups: { section: DocumentSection | null; rows: ReviewFieldRow[] }[] = Array.from(bySection.values());
+  if (unassigned.length) groups.push({ section: null, rows: unassigned });
+  const matches: ReviewFieldRow[] = [];
+  const printedHs = new Map<string, PrintedHsCode>();
+  for (const code of doc?.printed_hs_codes ?? []) {
+    const digits = code.value.replace(/\D/g, "");
+    if (!printedHs.has(digits) && (!matchesSearch || matchesSearch("Mã HS ghi trên chứng từ HS CODE", code.value))) {
+      printedHs.set(digits, code);
+    }
+  }
+  const firstPrintedHs = printedHs.values().next().value;
+  const visibleGroups = matchesSearch ? groups.flatMap(({ section, rows: sectionRows }) => {
+    const result: ReviewFieldRow[] = [];
+    const type = section?.doc_type ?? doc?.document.doc_type;
+    let party: ReviewFieldRow | null = null;
+    let partyVisible = false;
+    for (const row of sectionRows) {
+      if (row.partyRow !== "detail") {
+        party = row.partyRow === "name" ? row : null;
+        partyVisible = false;
+      }
+      if (!matchesSearch(row.label, reviewFieldTerms(row.field.field_key), row.value, row.field.normalized_value,
+        row.unit, row.scope, row.heading, row.cellRef, row.page ? `Trang ${row.page}` : null,
+        section?.title, doc?.document.filename, type ? documentTypeLabel(type) : null, reviewLabel(row.field),
+        party !== row ? party?.label : null, party !== row ? party?.value : null)) continue;
+      if (party && party !== row && !partyVisible) result.push(party);
+      result.push(row);
+      matches.push(row);
+      partyVisible = Boolean(party);
+    }
+    return result.length ? [{ section, rows: result }] : [];
+  }) : groups;
+  const openCount = rows.filter((row) => ["red", "amber"].includes(reviewTone(row.field))).length;
+  const failed = doc?.document.status === "FAILED";
+  const processing = doc?.document.status === "PROCESSING";
 
   return (
     <section
@@ -283,25 +306,51 @@ function ExtractionViewer({ doc, selectedField, maximized = false, onToggleMaxim
       </header>
 
       <div className="flex shrink-0 items-center gap-2 border-b border-divider px-3 py-1.5">
-        <LocalizedStatus tone={openCount > 0 ? "red" : "green"}>
-          {openCount > 0 ? `${openCount} cần xem lại` : "Đã xử lý xong"}
-        </LocalizedStatus>
+        {processing ? (
+          <span className="type-fine-print text-ink-48">Đang trích xuất…</span>
+        ) : doc ? (
+          <LocalizedStatus tone={failed || openCount > 0 ? "red" : "green"}>
+            {failed ? "Trích xuất thất bại" : openCount > 0 ? `${openCount} cần xem lại` : "Đã xử lý xong"}
+          </LocalizedStatus>
+        ) : null}
         <p className="type-fine-print min-w-0 flex-1 truncate text-right text-ink-48">
           {rows.length > 0 ? "Bấm một dòng để đánh dấu nguồn ở cột trái." : "Chứng từ này chưa có dữ liệu trích xuất."}
         </p>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        {doc && doc.document.error ? (
+      {doc ? <ReviewSearch label="Tìm trong giá trị trích xuất" value={search} count={matchesSearch ? matches.length || printedHs.size : null}
+        onChange={(value) => { setSearch(value); if (resultsRef.current) resultsRef.current.scrollTop = 0; }}
+        onFirstResult={matchesSearch && firstPrintedHs ? () => onPrintedHsClick(firstPrintedHs) : matches.length ? () => {
+          onRowClick(matches[0]);
+          resultsRef.current?.querySelector(`#extracted-${matches[0].field.id}`)?.scrollIntoView?.({ block: "nearest" });
+        } : undefined} /> : null}
+
+      <div ref={resultsRef} className="min-h-0 flex-1 overflow-auto">
+        {printedHs.size ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-divider bg-[#edf5fd] px-4 py-2.5">
+            <h3 className="type-caption-strong text-ink">Mã HS ghi trên chứng từ</h3>
+            {[...printedHs].map(([digits, code]) => (
+              <button key={digits} type="button" onClick={() => onPrintedHsClick(code)}
+                className="type-caption rounded-pill border border-[#b4d5f3] bg-canvas px-2.5 py-1 text-action hover:underline">
+                {code.value} <span className="type-fine-print text-ink-48">· Trang {code.page}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {doc?.document.error && !processing ? (
           <div className="px-4 py-3">
             <Callout tone="critical">{doc.document.error}</Callout>
           </div>
         ) : null}
-        {rows.length === 0 ? (
+        {visibleGroups.length === 0 && !printedHs.size ? (
           <div className="px-4 py-4">
-            <EmptyState title="Chưa có dữ liệu trích xuất" description="Chứng từ này chưa được trích xuất thành công." />
+            <EmptyState
+              title={matchesSearch && rows.length ? "Không tìm thấy giá trị phù hợp" : "Chưa có dữ liệu trích xuất"}
+              description={matchesSearch && rows.length ? "Thử tên trường, số chứng từ hoặc giá trị khác trong chứng từ đang mở."
+                : processing ? "Kết quả sẽ có sau khi xử lý xong." : "Chứng từ này chưa được trích xuất thành công."}
+            />
           </div>
-        ) : (
+        ) : visibleGroups.length ? (
           <div className="px-4 pb-2">
             <Table
               minWidth={620}
@@ -314,46 +363,89 @@ function ExtractionViewer({ doc, selectedField, maximized = false, onToggleMaxim
                 </tr>
               }
             >
-              {rows.map((row) => {
-                const active = row.field !== null && row.field.field_key === selectedField;
-                const openRow = () => onRowClick(row);
-                return (
-                  <tr
-                    key={row.key}
-                    tabIndex={0}
-                    aria-label={`${row.label}: ${row.value || "chưa có giá trị"}`}
-                    className={`cursor-pointer border-t border-divider transition-colors hover:bg-pearl focus:outline-none focus-visible:bg-pearl ${
-                      active ? "bg-[#eaf2fd]" : ""
-                    }`}
-                    onClick={openRow}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        openRow();
-                      }
-                    }}
-                  >
-                    <td className="py-2.5 pr-4 align-top">
-                      <span className="type-caption-strong text-ink">{row.label}</span>
-                      <code className="type-fine-print mt-0.5 block text-ink-48">{row.field?.field_key}</code>
-                      {row.scope ? <span className="type-fine-print block text-ink-48">{row.scope}</span> : null}
-                    </td>
-                    <td className="type-body py-2.5 pr-4 align-top tabular-nums text-ink-80">
-                      {row.value?.trim() ? row.value : <span className="text-warning">—</span>}
-                      {row.unit ? <span className="type-caption ml-1 text-ink-48">{row.unit}</span> : null}
-                    </td>
-                    <td className="type-caption py-2.5 pr-4 align-top whitespace-nowrap text-ink-48">
-                      {row.cellRef ?? (row.page ? `Trang ${row.page}` : "—")}
-                    </td>
-                    <td className="py-2.5 pr-0 align-top">
-                      <LocalizedStatus tone={reviewTone(row.field)}>{reviewLabel(row.field)}</LocalizedStatus>
-                    </td>
-                  </tr>
-                );
-              })}
+              {visibleGroups.map(({ section, rows: sectionRows }) => (
+                <Fragment key={section?.id ?? "unassigned"}>
+                  {section ? (
+                    <tr className="border-y border-[#b4d5f3]">
+                      <td colSpan={4} className="border-l-4 border-l-[#468bd1] bg-[#d8ecff] px-3 py-2.5 text-[#315371]">
+                        <h3>
+                          <button type="button" onClick={() => onSectionClick(section)}
+                            className="type-caption-strong rounded-sm text-left text-[#123a60] hover:underline focus-visible:outline-2 focus-visible:outline-action">
+                            {section.title ?? documentTypeLabel(section.doc_type)}
+                          </button>
+                        </h3>
+                        <p className="type-fine-print">
+                          {section.title ? <>{documentTypeLabel(section.doc_type)} · </> : null}
+                          Trang {section.page_start}{section.page_end > section.page_start ? `–${section.page_end}` : ""}
+                        </p>
+                        {!sectionRows.length ? <p className="type-fine-print">Chưa có dữ liệu trích xuất.</p> : null}
+                      </td>
+                    </tr>
+                  ) : sections.length ? (
+                    <tr className="border-t border-divider bg-pearl">
+                      <td colSpan={4} className="py-2.5"><h3 className="type-caption-strong">Chưa xác định chứng từ</h3></td>
+                    </tr>
+                  ) : null}
+                  {sectionRows.map((row) => {
+                    const active = row.field !== null && row.field.id === selectedFieldId;
+                    const openRow = () => onRowClick(row);
+                    return (
+                      <Fragment key={row.key}>
+                      {row.heading ? (
+                        <tr className="border-t border-divider">
+                          <td colSpan={4} className="py-2"><h4 className="type-caption-strong">{row.heading}</h4></td>
+                        </tr>
+                      ) : null}
+                      <tr
+                        key={row.key}
+                        id={`extracted-${row.field.id}`}
+                        tabIndex={0}
+                        aria-label={`${row.label}: ${row.value || "chưa có giá trị"}`}
+                        aria-current={active || undefined}
+                        className={`cursor-pointer border-divider transition-colors hover:bg-pearl focus:outline-none focus-visible:bg-pearl ${
+                          row.partyRow === "detail" ? "" : "border-t"
+                        } ${
+                          active ? "bg-[#eaf2fd]" : ""
+                        }`}
+                        onClick={openRow}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            openRow();
+                          }
+                        }}
+                      >
+                        <td className={`pr-4 align-top ${row.partyRow === "detail" ? "border-l-2 border-divider py-1.5 pl-4"
+                          : row.partyRow === "name" ? "border-l-2 border-divider py-2.5 pl-2" : "py-2.5"}`}>
+                          <span className="type-caption-strong text-ink">{row.label}</span>
+                          <code className="type-fine-print mt-0.5 block text-ink-48">{row.field?.field_key}</code>
+                          {row.scope ? <span className="type-fine-print block text-ink-48">{row.scope}</span> : null}
+                        </td>
+                        <td className={`type-body pr-4 align-top tabular-nums text-ink-80 ${row.partyRow === "detail" ? "py-1.5" : "py-2.5"}`}>
+                          {row.value?.trim() ? row.value : <span className="text-warning">—</span>}
+                          {row.unit ? <span className="type-caption ml-1 text-ink-48">{row.unit}</span> : null}
+                          {row.field?.normalized_value && row.field.normalized_value !== row.value ? (
+                            <span className="type-fine-print block text-ink-48">Chuẩn hóa · {row.field.normalized_value}</span>
+                          ) : null}
+                          {row.field?.confidence != null ? (
+                            <span className="type-fine-print block text-ink-48">Độ tin cậy · {Math.round(row.field.confidence * 100)}%</span>
+                          ) : null}
+                        </td>
+                        <td className={`type-caption pr-4 align-top whitespace-nowrap text-ink-48 ${row.partyRow === "detail" ? "py-1.5" : "py-2.5"}`}>
+                          {row.cellRef ?? (row.page ? `Trang ${row.page}` : "—")}
+                        </td>
+                        <td className={`pr-0 align-top ${row.partyRow === "detail" ? "py-1.5" : "py-2.5"}`}>
+                          <LocalizedStatus tone={reviewTone(row.field)}>{reviewLabel(row.field)}</LocalizedStatus>
+                        </td>
+                      </tr>
+                      </Fragment>
+                    );
+                  })}
+                </Fragment>
+              ))}
             </Table>
           </div>
-        )}
+        ) : null}
       </div>
     </section>
   );
@@ -603,6 +695,7 @@ export default function ReviewPage() {
   const shipmentId = Number(params.id);
   const validId = Number.isFinite(shipmentId) && shipmentId > 0;
 
+  const [showAttention, setShowAttention] = useState(false);
   const [activeDocId, setActiveDocId] = useState<number | null>(null);
   const [split, setSplit] = useState(DEFAULT_SPLIT);
   const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
@@ -643,6 +736,12 @@ export default function ReviewPage() {
     () => extractionsQuery.data?.documents ?? [],
     [extractionsQuery.data],
   );
+  const consistencyQuery = useQuery({
+    queryKey: ["consistency", shipmentId],
+    queryFn: () => api.getConsistency(shipmentId),
+    enabled: validId && documents.length > 0,
+    staleTime: 30_000,
+  });
   const activeDocChanged = activeDocId !== null && !documents.some((d) => d.document.id === activeDocId);
   if (activeDocChanged) setActiveDocId(null);
   const activeDoc = activeDocChanged
@@ -658,8 +757,8 @@ export default function ReviewPage() {
     () =>
       allFields.filter(
         (f) =>
-          f.critical &&
-          (f.review_status === "UNREVIEWED" || f.review_status === "NEEDS_REVIEW"),
+          Boolean(f.raw_value?.trim() || f.normalized_value?.trim()) &&
+          ["red", "amber"].includes(reviewTone(f)),
       ).length,
     [allFields],
   );
@@ -697,25 +796,43 @@ export default function ReviewPage() {
       bbox: ev.bbox,
       cellRef: ev.cell_ref,
       label: ev.label_vi,
+      searchText: cell.value == null ? null : String(cell.value),
+      fieldKey: cell.field,
     });
   }
 
   function handleConsistencyValueClick(value: ConsistencyValue) {
     setEvidenceField(value.field_key);
-    if (!documents.some((d) => d.document.id === value.document_id)) {
+    const source = documents.find((d) => d.document.id === value.document_id);
+    if (!source) {
       setEvidence(null);
       setEvidenceNotice(`Giá trị “${value.value ?? ""}” nằm ở tệp không còn trong lô hàng.`);
       return;
     }
-    setEvidenceNotice(null);
+    const extracted = source.fields.find((field) => field.id === value.field_id)
+      ?? source.line_items.flatMap((item) => item.fields).find((field) => field.id === value.field_id);
+    setMaximizedPanel((current) => current === "right" ? null : current);
+    setEvidenceNotice(value.page || value.cell_ref ? null : "Đã mở chứng từ nguồn. Chưa xác định được vị trí của giá trị này.");
     setActiveDocId(value.document_id);
     setEvidence({
       documentId: value.document_id,
+      fieldId: value.field_id,
       page: value.page,
-      bbox: value.bbox,
-      cellRef: value.cell_ref,
-      label: value.field_key,
+      bbox: extracted?.bbox ?? value.bbox,
+      cellRef: extracted?.cell_ref ?? value.cell_ref,
+      label: value.label ?? value.field_key,
+      searchText: extracted?.raw_value ?? value.value,
+      fieldKey: value.field_key,
     });
+  }
+
+  function handleConsistencySourceClick(source: ConsistencySource) {
+    setMaximizedPanel((current) => current === "right" ? null : current);
+    setActiveDocId(source.document_id);
+    setEvidenceField(null);
+    setEvidenceNotice(null);
+    setEvidence({ documentId: source.document_id, page: source.page, bbox: null, cellRef: null,
+      label: source.title ?? documentTypeLabel(source.doc_type) });
   }
 
   function handleExtractionRowClick(doc: DocumentExtraction, row: ReviewFieldRow) {
@@ -729,10 +846,25 @@ export default function ReviewPage() {
     setEvidenceNotice(null);
     setEvidence({
       documentId: doc.document.id,
+      fieldId: row.field.id,
       page: row.page,
       bbox: row.field.bbox,
       cellRef: row.cellRef,
       label: row.label,
+      searchText: row.field.raw_value ?? row.field.normalized_value,
+      fieldKey: row.field.field_key,
+    });
+  }
+
+  function handleExtractionSectionClick(doc: DocumentExtraction, section: DocumentSection) {
+    setEvidenceField(null);
+    setEvidenceNotice(null);
+    setEvidence({
+      documentId: doc.document.id,
+      page: section.page_start,
+      bbox: null,
+      cellRef: null,
+      label: section.title ?? documentTypeLabel(section.doc_type),
     });
   }
 
@@ -818,6 +950,7 @@ export default function ReviewPage() {
     return (
       <Section tone="light">
         <Container width="wide">
+          <DossierAlerts shipmentId={shipmentId} documents={documents} />
           <EmptyState
             title="Chưa có chứng từ để xem lại"
             description="Hãy tải lên và xử lý chứng từ trước khi xem lại dữ liệu."
@@ -868,6 +1001,7 @@ export default function ReviewPage() {
                       aria-controls="right-pane"
                       onClick={() => {
                         setRightPane(pane.key);
+                        setShowAttention(false);
                       }}
                       className={`type-caption min-h-8 rounded-pill px-3 transition-colors active:scale-95 ${
                         rightPane === pane.key ? "bg-action text-canvas" : "text-ink-48"
@@ -878,9 +1012,10 @@ export default function ReviewPage() {
                   ))}
                 </div>
                 {criticalAttention > 0 ? (
-                  <LocalizedStatus tone="red" className="shrink-0">
-                    {criticalAttention} cần xem lại
-                  </LocalizedStatus>
+                  <button type="button" aria-pressed={showAttention} onClick={() => { setRightPane("extraction"); setShowAttention((v) => !v); }}
+                    className="shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+                    <LocalizedStatus tone="red">{criticalAttention} cần xem lại</LocalizedStatus>
+                  </button>
                 ) : (
                   <LocalizedStatus tone="green" className="shrink-0">
                     Đã xử lý xong
@@ -896,6 +1031,11 @@ export default function ReviewPage() {
               </div>
             </div>
           </header>
+
+          <DossierAlerts shipmentId={shipmentId} documents={documents}
+            duplicates={shipment?.document_duplicates} report={consistencyQuery.data}
+            checkUnavailable={consistencyQuery.isError}
+            onReview={() => { setRightPane("consistency"); setShowAttention(false); }} />
 
           <div
             ref={splitRef}
@@ -1014,8 +1154,29 @@ export default function ReviewPage() {
               }`}
             >
               <div className={maximizedPanel === "right" ? "h-[75vh] min-h-0 lg:h-full" : "h-[70vh] min-h-0 lg:h-full"}>
-                {rightPane === "consistency" ? (
-                  <ConsistencyPanel shipmentId={shipmentId} onValueClick={handleConsistencyValueClick} />
+                {showAttention && rightPane === "extraction" ? (
+                  <section aria-label="Các trường cần xem lại" className="h-full overflow-auto rounded-lg border border-hairline bg-canvas p-4">
+                    <div className="mb-4 flex items-center justify-between">
+                      <h2 className="type-caption-strong">Các trường cần xem lại</h2>
+                      <button type="button" className="text-action" onClick={() => setShowAttention(false)}>Đóng</button>
+                    </div>
+                    {documents.flatMap((doc) => rowsForDocument(doc).filter((row) => ["red", "amber"].includes(reviewTone(row.field))).map((row) => (
+                      <button type="button" key={`${doc.document.id}-${row.field.id}`}
+                        className="block w-full border-b border-divider px-2 py-3 text-left hover:bg-parchment"
+                        onClick={() => { setShowAttention(false); handleExtractionRowClick(doc, row); }}>
+                        <span className="block type-caption-strong">{row.label} · {row.value || "Chưa có giá trị"}</span>
+                        <span className="type-fine-print text-ink-48">{doc.document.filename}{row.page ? ` · Trang ${row.page}` : ""}</span>
+                      </button>
+                    )))}
+                  </section>
+                ) : rightPane === "consistency" ? (
+                  <ConsistencyPanel shipmentId={shipmentId}
+                    bundle={activeDoc?.sections && activeDoc.sections.length > 1 ? {
+                      id: activeDoc.document.id, filename: activeDoc.document.filename, confirmed: Boolean(activeDoc.document.same_lot_confirmed),
+                    } : undefined}
+                    onValueClick={handleConsistencyValueClick} onSourceClick={handleConsistencySourceClick}
+                    maximized={maximizedPanel === "right"}
+                    onToggleMaximize={() => setMaximizedPanel((current) => current === "right" ? null : "right")} />
                 ) : rightPane === "template" ? (
                   <TemplateViewer
                     shipmentId={shipmentId}
@@ -1032,12 +1193,21 @@ export default function ReviewPage() {
                 ) : (
                   <ExtractionViewer
                     doc={activeDoc}
-                    selectedField={evidenceField}
+                    selectedFieldId={evidence?.fieldId}
                     maximized={maximizedPanel === "right"}
                     onToggleMaximize={() =>
                       setMaximizedPanel((current) => (current === "right" ? null : "right"))
                     }
                     onRowClick={(row) => activeDoc && handleExtractionRowClick(activeDoc, row)}
+                    onSectionClick={(section) => activeDoc && handleExtractionSectionClick(activeDoc, section)}
+                    onPrintedHsClick={(code) => {
+                      if (!activeDoc) return;
+                      setEvidenceField(null);
+                      setEvidenceNotice(null);
+                      setMaximizedPanel((current) => current === "right" ? null : current);
+                      setEvidence({ documentId: activeDoc.document.id, page: code.page, bbox: code.bbox, cellRef: null,
+                        label: `Mã HS ${code.value}` });
+                    }}
                   />
                 )}
               </div>

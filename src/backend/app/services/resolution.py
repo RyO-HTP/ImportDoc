@@ -38,6 +38,9 @@ from ..models import (
     ResolvedFieldHistory,
     Shipment,
 )
+from .consistency_text import declaration_address_key, declaration_company_key
+from .fields import ALL_FIELD_SPECS
+from .normalize import number_to_str, parse_trade_decimal
 from .target_catalog import (
     CATALOG_VERSION,
     ORIGIN_CUSTOMS_GENERATED,
@@ -71,6 +74,7 @@ class Candidate:
     @property
     def priority(self) -> tuple:
         return (
+            0 if self.field.review_status in {"EDITED", "CONFIRMED"} else 1,
             0 if self.verified else 1,
             0 if self.field.provenance_type in {"TEXT_LAYER", "CELL"} else 1,
             self.document.id,
@@ -178,10 +182,11 @@ async def load_consistent_snapshot(session: AsyncSession, shipment_id: int) -> S
 
     parts = [f"shipment:{shipment_id}", f"catalog:{CATALOG_VERSION}"]
     for doc in documents:
-        parts.append(f"doc:{doc.id}:{doc.checksum}:{doc.status}:{doc.doc_type}")
+        parts.append(f"doc:{doc.id}:{doc.checksum}:{doc.status}:{doc.doc_type}:{doc.same_lot_confirmed}")
     for f in fields:
         parts.append(
-            f"field:{f.id}:{f.document_id}:{f.field_key}:{f.normalized_value}:{f.review_status}:{f.evidence_state}"
+            f"field:{f.id}:{f.document_id}:{f.field_key}:{f.raw_value}:{f.normalized_value}:"
+            f"{f.number_locale}:{f.review_status}:{f.evidence_state}"
         )
     for section in sections:
         parts.append(f"section:{section.id}:{section.document_id}:{section.page_start}:{section.page_end}:{section.section_type}")
@@ -218,27 +223,67 @@ def effective_type(snapshot: Snapshot, field: ExtractedField, document: Document
     return document.doc_type or "OTHER"
 
 
+def _source_fact(field: ExtractedField, value_type: str) -> str | None:
+    if field.review_status in {"EDITED", "CONFIRMED"}:
+        return field.normalized_value
+    value = field.raw_value or field.normalized_value
+    if value_type in {"decimal", "int"}:
+        locale = field.number_locale if field.raw_value else "period_decimal"
+        return number_to_str(parse_trade_decimal(value, locale))
+    return field.normalized_value if field.normalized_value is not None else field.raw_value
+
+
 def _candidates_for(
     snapshot: Snapshot,
     target: TargetField,
 ) -> list[Candidate]:
     out: list[Candidate] = []
     allowed_doc_types = set(target.source_doc_types)
+    importer_names = set()
+    if target.key in {"declaration.importer_address", "declaration.importer_tax_code", "declaration.importer_phone"}:
+        importer_names = {
+            declaration_company_key(c.value)
+            for c in _candidates_for(snapshot, load_target_catalog("tokhai_import_v1").fields["declaration.importer_name"])
+            if c.verified or c.field.review_status in {"EDITED", "CONFIRMED"}
+        }
     for f in snapshot.fields:
         if f.field_key not in target.source_fields:
             continue
         doc = snapshot.document(f.document_id)
-        if doc is None:
+        if doc is None or doc.same_lot_confirmed is False:
             continue
         role = document_role(doc)
         if role != target.document_role:
             continue
-        if target.document_role == ROLE_BUSINESS_INPUT and effective_type(snapshot, f, doc) not in allowed_doc_types:
-            continue
-        value = f.normalized_value if f.normalized_value is not None else f.raw_value
+        if target.document_role == ROLE_BUSINESS_INPUT:
+            doc_type = effective_type(snapshot, f, doc)
+            if doc_type in REFERENCE_DOC_TYPES:
+                continue
+            is_consignee_detail = bool(importer_names) and f.field_key.startswith("party.consignee.")
+            if doc_type not in allowed_doc_types:
+                if not (is_consignee_detail and doc_type in {"TRANSPORT_DOCUMENT", "DELIVERY_ORDER"}
+                        and (f.grounding_verified or f.review_status in {"EDITED", "CONFIRMED"})):
+                    continue
+            if is_consignee_detail:
+                names_here = {
+                    declaration_company_key(name)
+                    for row in snapshot.fields
+                    if row.document_id == f.document_id and row.section_id == f.section_id
+                    and (f.page is None or row.page is None or row.page == f.page)
+                    and row.field_key == "party.consignee" and (name := _source_fact(row, "text"))
+                }
+                if names_here != importer_names:
+                    continue
+        value = _source_fact(f, target.value_type)
         if value in (None, "", "None"):
             continue
         out.append(Candidate(field=f, document=doc, value=str(value), document_role=role))
+    if target.key == "declaration.importer_name":
+        buyers = [candidate for candidate in out if candidate.field.field_key == "party.buyer"]
+        if buyers:
+            buyer_names = {declaration_company_key(candidate.value) for candidate in buyers}
+            # Keep corroboration from consignee/importer labels for the same business.
+            return [candidate for candidate in out if declaration_company_key(candidate.value) in buyer_names]
     return out
 
 
@@ -254,12 +299,22 @@ def _decide(target: TargetField, candidates: list[Candidate]) -> FieldPlan:
     if not candidates:
         return FieldPlan(value=None, state="MISSING", method="DIRECT", reason="no_allowed_source", **base)
 
+    comparable = {
+        "declaration.importer_name": declaration_company_key,
+        "declaration.importer_address": declaration_address_key,
+    }.get(target.key, _comparable)
     values: dict[str, list[Candidate]] = {}
     for candidate in candidates:
-        values.setdefault(_comparable(candidate.value), []).append(candidate)
+        values.setdefault(comparable(candidate.value) or _comparable(candidate.value), []).append(candidate)
     if len(values) == 1:
-        chosen = sorted(candidates, key=lambda c: c.priority)[0]
+        if target.key.startswith("declaration.importer_"):
+            preferred = [c for c in candidates if c.field.field_key.split(".")[1] == "buyer"] or candidates
+        else:
+            preferred = candidates
+        chosen = min(preferred, key=lambda c: c.priority)
         value = _final_value(target, chosen.value)
+        if target.key == "declaration.invoice_total" and chosen.field.review_status not in {"EDITED", "CONFIRMED"}:
+            value = chosen.field.raw_value or value
         return FieldPlan(
             value=value,
             state="RESOLVED",
@@ -295,11 +350,7 @@ def _final_value(target: TargetField, value: str) -> str:
 
 
 def _decimal(value: str | None) -> Decimal | None:
-    if value in (None, ""):
-        return None
-    from .export_tokhai import parse_vn_number
-
-    return parse_vn_number(str(value))
+    return parse_trade_decimal(value, "period_decimal")
 
 
 def _goods_rows(snapshot: Snapshot, policy: str) -> list[tuple[LineItem, Document, list[ExtractedField], int]]:
@@ -373,7 +424,7 @@ def _goods_plans(snapshot: Snapshot, catalog: TargetCatalog, policy: str) -> lis
                     continue
                 if effective_type(snapshot, f, doc) != "COMMERCIAL_INVOICE":
                     continue
-                value = f.normalized_value if f.normalized_value is not None else f.raw_value
+                value = _source_fact(f, target.value_type)
                 if value in (None, "", "None"):
                     continue
                 candidates.append(Candidate(field=f, document=doc, value=str(value), document_role=ROLE_BUSINESS_INPUT))
@@ -404,6 +455,7 @@ def _goods_plans(snapshot: Snapshot, catalog: TargetCatalog, policy: str) -> lis
                         if f.field_key == source_key and _source_value(f) not in (None, "", "None")
                     ]
                     parseable = [f for f in present if _parses(_source_value(f))]
+                    safe_values = [_decimal(_source_fact(f, target.value_type)) for f in parseable]
                     units = {
                         str(_source_value(f) or "").strip()
                         for f in fields
@@ -423,6 +475,11 @@ def _goods_plans(snapshot: Snapshot, catalog: TargetCatalog, policy: str) -> lis
                         state = "NEEDS_REVIEW"
                         unparseable = [str(_source_value(f)) for f in present if not _parses(_source_value(f))]
                         notes.append("could not parse as a number: " + ", ".join(unparseable))
+                    if any(value is None for value in safe_values):
+                        state = "NEEDS_REVIEW"
+                        notes.append("ambiguous original numeric format")
+                    elif len(safe_values) == merged_count:
+                        summed = sum(safe_values, Decimal(0))
                     if target.key != "goods.invoice_amount" and len(units) > 1:
                         # Summing quantities expressed in different units is not a
                         # quantity of anything; the reviewer must pick the unit family.
@@ -489,29 +546,49 @@ def _calculated_plans(snapshot: Snapshot, plans: dict[str, FieldPlan]) -> dict[s
 
     total_plan = plans.get("declaration.invoice_total")
     if total_plan is not None and total_plan.state == "MISSING":
-        goods_amounts = [
-            _decimal(p.value)
+        amount_plans = [
+            p
             for k, p in plans.items()
-            if k.startswith("goods.") and k.endswith(".invoice_amount") and p.value
+            if k.startswith("goods.") and k.endswith(".invoice_amount")
         ]
+        goods_amounts = [_decimal(plan.value) for plan in amount_plans if plan.state == "RESOLVED"]
         present = [v for v in goods_amounts if v is not None]
-        if present:
+        contributors = [candidate for plan in amount_plans for candidate in [plan.primary, *plan.supporting]
+                        if candidate is not None]
+        scopes = {(candidate.document.id, candidate.field.section_id) for candidate in contributors}
+        if present and len(present) == len(amount_plans) and len(scopes) == 1:
             total = sum(present)
+            doc_id, section_id = next(iter(scopes))
+            fields = [f for f in snapshot.fields if (f.document_id, f.section_id) == (doc_id, section_id)]
+            currencies = {(f.normalized_value or f.raw_value or "").strip().upper()
+                          for f in fields if f.field_key in {"totals.currency", "line.currency"}}
+            if len(currencies - {""}) > 1:
+                return plans
+            printed = [
+                f for f in fields if f.field_key == "totals.total_amount" and f.grounding_verified and f.raw_value
+                and f.review_status not in {"EDITED", "CONFIRMED"}
+                and total in {parse_trade_decimal(f.raw_value, "period_decimal"),
+                              parse_trade_decimal(f.raw_value, "comma_decimal")}
+            ]
+            source = printed[0] if len(printed) == 1 else None
+            primary = (Candidate(source, contributors[0].document, source.raw_value, ROLE_BUSINESS_INPUT)
+                       if source is not None else None)
             plans["declaration.invoice_total"] = FieldPlan(
                 target_key="declaration.invoice_total",
-                value=_format_decimal(total),
+                value=source.raw_value if source is not None else _format_decimal(total),
                 state="RESOLVED",
                 origin=ORIGIN_DERIVED,
                 document_role=ROLE_BUSINESS_INPUT,
                 method="CALCULATED",
+                primary=primary,
+                supporting=contributors,
                 reason="sum of invoice line amounts",
             )
     return plans
 
 
 def _format_decimal(value: Decimal) -> str:
-    text = format(value.normalize(), "f")
-    return text
+    return number_to_str(value) or "0"
 
 
 async def resolve_semantic_gaps(
@@ -536,7 +613,8 @@ async def resolve_semantic_gaps(
         doc = snapshot.document(f.document_id)
         if doc is None or document_role(doc) != ROLE_BUSINESS_INPUT:
             continue
-        value = f.normalized_value or f.raw_value
+        spec = ALL_FIELD_SPECS.get(f.field_key)
+        value = _source_fact(f, spec.kind if spec else "text")
         if not value:
             continue
         evidence.append(

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
@@ -27,6 +27,16 @@ class Shipment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class DeclarationComparisonUpload(Base):
+    __tablename__ = "declaration_comparison_uploads"
+
+    shipment_id: Mapped[int] = mapped_column(ForeignKey("shipments.id", ondelete="CASCADE"), primary_key=True)
+    upload_id: Mapped[str] = mapped_column(String(32))
+    filename: Mapped[str] = mapped_column(String(512))
+    file_data: Mapped[bytes] = mapped_column(LargeBinary)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+
+
 class Document(Base):
     __tablename__ = "documents"
 
@@ -45,6 +55,7 @@ class Document(Base):
     error: Mapped[str | None] = mapped_column(Text)
     duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id"))
     version_note: Mapped[str | None] = mapped_column(String(512))
+    same_lot_confirmed: Mapped[bool | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -107,6 +118,7 @@ class ExtractedField(Base):
     source_row_index: Mapped[int | None] = mapped_column(Integer)
     container_no: Mapped[str | None] = mapped_column(String(32))
     evidence_state: Mapped[str | None] = mapped_column(String(24))
+    number_locale: Mapped[str | None] = mapped_column(String(20))
 
 
 class FieldValueHistory(Base):
@@ -380,6 +392,7 @@ class DocumentSection(Base):
     section_type: Mapped[str] = mapped_column(String(64), default="UNKNOWN")
     classification_state: Mapped[str] = mapped_column(String(32), default="UNKNOWN")
     classification_evidence: Mapped[str | None] = mapped_column(Text)
+    page_metadata: Mapped[Any | None] = mapped_column(JSON)
     text_chars: Mapped[int] = mapped_column(Integer, default=0)
     revision: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -505,7 +518,7 @@ class Job(Base):
 
 
 class ConsistencyRun(Base):
-    """One cross-document consistency check of a shipment (LLM-assisted, warning only)."""
+    """One versioned cross-document check of a shipment's source evidence."""
 
     __tablename__ = "consistency_runs"
 
@@ -515,6 +528,7 @@ class ConsistencyRun(Base):
     input_hash: Mapped[str] = mapped_column(String(64))
     error: Mapped[str | None] = mapped_column(Text)
     finding_count: Mapped[int] = mapped_column(Integer, default=0)
+    details: Mapped[Any | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -529,9 +543,9 @@ class ConsistencyFinding(Base):
     title: Mapped[str] = mapped_column(String(512))
     explanation: Mapped[str] = mapped_column(Text, default="")
     field_ids: Mapped[Any] = mapped_column(JSON)
-    # [[document_id, field_key, line_seq], ...]: survives re-extraction (new field ids),
-    # so a dismissal follows the content rather than the row ids.
+    # Stable evidence identity and values keep dismissals across identical re-extractions.
     signature: Mapped[Any | None] = mapped_column(JSON)
+    details: Mapped[Any | None] = mapped_column(JSON)
     dismissed: Mapped[bool] = mapped_column(default=False)
     dismiss_note: Mapped[str | None] = mapped_column(Text)
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

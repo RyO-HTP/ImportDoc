@@ -1,8 +1,62 @@
 from __future__ import annotations
 
-from openpyxl.utils import get_column_letter
+from functools import lru_cache
+from pathlib import Path
+
+from openpyxl.utils.cell import column_index_from_string, coordinate_from_string, get_column_letter
 
 MAX_GRID_CHARS = 60000
+
+
+def exact_cell_locations(grid: dict | None) -> dict[str, list[str]]:
+    locations: dict[str, list[str]] = {}
+    for sheet in (grid or {}).get("sheets", []):
+        for row_no, row in enumerate(sheet["rows"], 1):
+            for col_no, value in enumerate(row, 1):
+                if value is not None and str(value).strip():
+                    key = " ".join(str(value).casefold().split())
+                    locations.setdefault(key, []).append(f"{sheet['name']}!{get_column_letter(col_no)}{row_no}")
+    return locations
+
+
+@lru_cache(maxsize=8)
+def _stored_workbook_cells(path: str, version: int) -> dict[str, list[str]]:
+    from .constants import IngestError
+    from .ingest import parse_document
+
+    try:
+        return exact_cell_locations(parse_document(Path(path))["grid"])
+    except (OSError, IngestError):
+        return {}
+
+
+def workbook_cells(path: str) -> dict[str, list[str]]:
+    candidate = Path(path)
+    try:
+        return _stored_workbook_cells(path, candidate.stat().st_mtime_ns)
+    except OSError:
+        return {}
+
+
+def unique_cell_ref(locations: dict[str, list[str]], value: str | None, label: str | None = None) -> str | None:
+    refs = locations.get(" ".join((value or "").casefold().split()), [])
+    if len(refs) < 2 or not label:
+        return refs[0] if len(refs) == 1 else None
+
+    def position(ref: str) -> tuple[str, int, int]:
+        sheet, coord = ref.rsplit("!", 1)
+        column, row = coordinate_from_string(coord)
+        return sheet, row, column_index_from_string(column)
+
+    key = " ".join(label.casefold().split()).rstrip(" :")
+    anchors = [position(ref) for form in (key, key + ":", key + " :") for ref in locations.get(form, ())]
+    matches = []
+    for ref in refs:
+        sheet, row, col = position(ref)
+        if any(sheet == anchor_sheet and row == anchor_row and col > anchor_col
+               for anchor_sheet, anchor_row, anchor_col in anchors):
+            matches.append(ref)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _sparse_rows(rows: list[list], start_row: int = 1) -> str:

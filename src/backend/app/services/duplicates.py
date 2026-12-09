@@ -6,8 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import record_audit
 from ..models import Document, ExtractedField
 from .constants import EXCEL_EXT, IMAGE_EXT, PDF_EXT
+from .consistency_groups import container_numbers, identifiers
+from .consistency_matrix import AIR, BILL, TRANSPORT
 
-DUPLICATE_KEYS = ("transport.waybill_no", "transport.container_no", "document.doc_number")
+DUPLICATE_KEYS = ("transport.waybill_no", "transport.master_waybill_no", "transport.house_waybill_no",
+                  "transport.air_waybill_no", "transport.container_no", "document.doc_number")
 NON_UNIQUE_TYPES = {"CERTIFICATE_OF_ORIGIN", "PHYTOSANITARY_CERTIFICATE", "CUSTOMS_DECLARATION_SCAN", "OTHER"}
 
 
@@ -43,6 +46,19 @@ def _similar_type(a: str | None, b: str | None) -> bool:
     return a == b or a in NON_UNIQUE_TYPES or b in NON_UNIQUE_TYPES
 
 
+def distinct_transport_scope(a: dict[str, set[str]], b: dict[str, set[str]]) -> bool:
+    for key, parser in (
+        ("transport.waybill_no", identifiers), ("transport.house_waybill_no", identifiers),
+        ("transport.master_waybill_no", identifiers), ("transport.air_waybill_no", identifiers),
+        ("transport.container_no", container_numbers), ("document.doc_number", identifiers),
+    ):
+        left = set().union(*(parser(v) for v in a.get(key, ())))
+        right = set().union(*(parser(v) for v in b.get(key, ())))
+        if left and right and left != right:
+            return True
+    return False
+
+
 async def detect_duplicates(session: AsyncSession, doc: Document) -> None:
     """Flag documents that plausibly describe the same instrument.
 
@@ -72,16 +88,16 @@ async def detect_duplicates(session: AsyncSession, doc: Document) -> None:
             continue
         if not _similar_type(doc.doc_type, other.doc_type):
             continue
+        if (doc_numbers := doc_keys.get("document.doc_number")) and (
+            other_numbers := other_keys.get("document.doc_number")
+        ) and doc_numbers.isdisjoint(other_numbers):
+            continue
+        if doc.doc_type in TRANSPORT and other.doc_type == doc.doc_type and distinct_transport_scope(doc_keys, other_keys):
+            continue
 
-        transport_match = bool(
-            doc_keys.get("transport.waybill_no")
-            and doc_keys.get("transport.waybill_no") & other_keys.get("transport.waybill_no", set())
-            and doc.doc_type == other.doc_type
-        )
-        container_match = bool(
-            doc_keys.get("transport.container_no")
-            and doc_keys.get("transport.container_no") & other_keys.get("transport.container_no", set())
-            and doc.doc_type == other.doc_type
+        transport_match = doc.doc_type == other.doc_type and doc.doc_type in {BILL, AIR} and any(
+            doc_keys.get(key, set()) & other_keys.get(key, set())
+            for key in ("transport.waybill_no", "transport.air_waybill_no", "transport.house_waybill_no")
         )
         doc_number_match = bool(
             doc_keys.get("document.doc_number")
@@ -89,7 +105,7 @@ async def detect_duplicates(session: AsyncSession, doc: Document) -> None:
             and doc.doc_type == other.doc_type
             and doc.doc_type not in NON_UNIQUE_TYPES
         )
-        strong = transport_match or container_match
+        strong = transport_match
         weak = doc_number_match
 
         if not (strong or weak):

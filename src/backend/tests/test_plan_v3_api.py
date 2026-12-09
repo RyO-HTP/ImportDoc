@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -47,6 +48,52 @@ async def client(tmp_path: Path):
             deps_module._state["llm"] = NoSuggestionLLM()
             yield ac
     deps_module._state.clear()
+
+
+async def test_saved_declaration_retains_result_and_rejects_a_late_result_after_deletion(client, monkeypatch):
+    from app.api import declaration
+
+    shipment = await client.post("/api/v1/shipments", json={"code": "SAVE-01"})
+    other = await client.post("/api/v1/shipments", json={"code": "SAVE-02"})
+    url = f"/api/v1/shipments/{shipment.json()['id']}/compare-declaration"
+    other_url = f"/api/v1/shipments/{other.json()['id']}/compare-declaration"
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    calls = []
+
+    async def compare_file(session, shipment_id, filename, data, llm):
+        calls.append((filename, data))
+        if len(calls) > 1:
+            started.set()
+            await resume.wait()
+        return {"filename": filename, "compared": 2, "matched": 1, "mismatched": 1}
+
+    monkeypatch.setattr(declaration, "_compare_declaration", compare_file)
+    assert (await client.get(url)).json() is None
+    saved = await client.put(url, files={"file": ("tờ khai.pdf", b"test declaration")})
+    assert saved.status_code == 201
+    upload = saved.json()
+    run_url = f"{url}/{upload['upload_id']}"
+    assert (await client.get(url)).json() == upload
+    assert (await client.get(other_url)).json() is None
+
+    report = await client.post(run_url)
+    assert report.status_code == 200
+    assert (await client.get(url)).json() == report.json()
+    assert calls == [("tờ khai.pdf", b"test declaration")]
+    assert (await client.put(url, files={"file": ("another.pdf", b"alternate")})).status_code == 409
+
+    pending = asyncio.create_task(client.post(run_url))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        assert (await client.delete(run_url)).status_code == 204
+        assert (await client.get(url)).json() is None
+        replacement = await client.put(url, files={"file": ("another.pdf", b"alternate")})
+        assert replacement.status_code == 201
+    finally:
+        resume.set()
+    assert (await asyncio.wait_for(pending, 5)).status_code == 409
+    assert (await client.get(url)).json() == replacement.json()
 
 
 async def _seed_into(shipment_id: int) -> dict[str, int]:

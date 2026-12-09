@@ -93,10 +93,10 @@ CUSTOMS_GENERATED_GOODS = {
 # A new draft fills a field only from these source keys. An empty tuple means the
 # field has no allowed input source at all and is left MISSING by design.
 HEADER_SOURCES: dict[str, tuple[str, ...]] = {
-    "declaration.importer_name": ("party.buyer", "party.consignee"),
-    "declaration.importer_tax_code": ("party.buyer.tax_code", "party.consignee.tax_code"),
-    "declaration.importer_address": ("party.buyer.address", "party.consignee.address"),
-    "declaration.importer_phone": ("party.buyer.phone", "party.consignee.phone"),
+    "declaration.importer_name": ("party.buyer", "party.importer", "party.consignee"),
+    "declaration.importer_tax_code": ("party.buyer.tax_code", "party.importer.tax_code", "party.consignee.tax_code"),
+    "declaration.importer_address": ("party.buyer.address", "party.importer.address", "party.consignee.address"),
+    "declaration.importer_phone": ("party.buyer.phone", "party.importer.phone", "party.consignee.phone"),
     "declaration.exporter_name": ("party.seller",),
     "declaration.exporter_tax_code": ("party.seller.tax_code",),
     "declaration.exporter_address": ("party.seller.address",),

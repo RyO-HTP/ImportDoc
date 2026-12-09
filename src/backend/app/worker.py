@@ -21,6 +21,7 @@ from .services.llm import LLMClient
 log = logging.getLogger("importdoc.worker")
 
 LEASE_SECONDS = 120
+LEASE_SWEEP_SECONDS = 15
 IDLE_SLEEP_SECONDS = 1.5
 MAX_ATTEMPTS = 3
 
@@ -136,13 +137,15 @@ async def run_worker(poll_seconds: float = IDLE_SLEEP_SECONDS, once: bool = Fals
     init_state(settings, llm, lambda job_id: asyncio.sleep(0))
     worker_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
     log.info("worker %s started", worker_id)
-    recovered = await requeue_expired_leases()
-    if recovered:
-        log.info("recovered %s jobs with expired leases", recovered)
-
+    loop = asyncio.get_running_loop()
+    next_lease_sweep = 0.0
     try:
         while True:
             try:
+                if loop.time() >= next_lease_sweep:
+                    next_lease_sweep = loop.time() + LEASE_SWEEP_SECONDS
+                    if recovered := await requeue_expired_leases():
+                        log.info("recovered %s jobs with expired leases", recovered)
                 job_id = await claim_job()
             except SQLAlchemyError:
                 # A lock timeout between polls must not kill the worker process:

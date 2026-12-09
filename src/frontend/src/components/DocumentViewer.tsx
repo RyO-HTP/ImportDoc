@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api } from "../api/client";
+import { documentTypeLabel } from "../api/documentTypes";
 import type { DocumentSummary } from "../api/types";
+import { findPdfEvidence } from "./pdfEvidence";
 import { Callout, EmptyState, Spinner } from "./ui";
 
 GlobalWorkerOptions.workerSrc = `${workerSrc}?v=2`;
@@ -14,6 +16,8 @@ interface EvidenceTarget {
   bbox: number[] | null;
   cellRef: string | null;
   label: string;
+  searchText?: string | null;
+  fieldKey?: string | null;
 }
 
 type DocKind = "pdf" | "excel" | "image" | "other";
@@ -69,15 +73,17 @@ function scrollWithinContainer(node: HTMLElement | null, block: ScrollLogicalPos
 }
 
 interface PdfViewerProps {
-  docId: number;
+  doc: DocumentSummary;
   evidence: EvidenceTarget | null;
 }
 
-function PdfViewer({ docId, evidence }: PdfViewerProps) {
+function PdfViewer({ doc, evidence }: PdfViewerProps) {
+  const docId = doc.id;
   const url = useMemo(() => api.documentFileUrl(docId), [docId]);
   const pageRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const highlightPage = evidence?.documentId === docId ? evidence.page : null;
   const highlightBox = evidence?.documentId === docId ? evidence.bbox : null;
+  const validHighlight = highlightBox?.length === 4 && highlightBox[2] > highlightBox[0] && highlightBox[3] > highlightBox[1];
 
   const pdfQuery = useQuery({
     queryKey: ["pdf", "document", docId],
@@ -105,7 +111,7 @@ function PdfViewer({ docId, evidence }: PdfViewerProps) {
     const page = pageRefs.current[highlightPage] ?? null;
     const highlightEl = page?.querySelector<HTMLElement>(`[data-testid="pdf-highlight-${highlightPage}"]`) ?? null;
     scrollWithinContainer(highlightEl ?? page, "center");
-  }, [highlightPage, highlightBox, pdf]);
+  }, [highlightPage, highlightBox, pdf, evidence]);
 
   if (resolvedError) {
     return (
@@ -129,6 +135,8 @@ function PdfViewer({ docId, evidence }: PdfViewerProps) {
     <div className="flex flex-col gap-6 px-4 py-5">
       {Array.from({ length: pdf.numPages }, (_, index) => {
         const pageNumber = index + 1;
+        const metadata = doc.pages?.find((page) => page.page === pageNumber);
+        const type = documentTypeLabel(metadata?.doc_type ?? doc.doc_type);
         return (
           <div
             key={pageNumber}
@@ -137,14 +145,17 @@ function PdfViewer({ docId, evidence }: PdfViewerProps) {
             }}
             className="flex flex-col items-center"
           >
+            <div className="mb-2 w-full max-w-[760px] text-left">
+              <p className="type-caption-strong text-ink">{metadata?.title || type}</p>
+              <p className="type-fine-print break-words text-ink-48">{type} · {doc.filename} · Trang {pageNumber}/{pdf.numPages}</p>
+            </div>
             <PdfPage
               pdf={pdf}
               pageNumber={pageNumber}
-              highlight={highlightPage === pageNumber ? highlightBox : null}
+              highlight={highlightPage === pageNumber && validHighlight ? highlightBox : null}
+              searchText={highlightPage === pageNumber && !validHighlight ? evidence?.searchText : null}
+              fieldKey={highlightPage === pageNumber ? evidence?.fieldKey : null}
             />
-            <span className="type-fine-print mt-2 text-ink-48">
-              Trang {pageNumber} / {pdf.numPages}
-            </span>
           </div>
         );
       })}
@@ -156,18 +167,41 @@ function PdfPage({
   pdf,
   pageNumber,
   highlight,
+  searchText,
+  fieldKey,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
   highlight?: number[] | null;
+  searchText?: string | null;
+  fieldKey?: string | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const foundRef = useRef<HTMLDivElement | null>(null);
+  const [found, setFound] = useState<{ pdf: PDFDocumentProxy; page: number; text: string; fieldKey?: string | null; boxes: number[][] } | null>(null);
   const [rendered, setRendered] = useState<{ pdf: PDFDocumentProxy; page: number } | null>(null);
   const [size, setSize] = useState<{ page: number; width: number; height: number } | null>(null);
   const [renderError, setRenderError] = useState<{ page: number; message: string } | null>(null);
   const error = renderError?.page === pageNumber ? renderError.message : null;
   const isRendered = rendered?.pdf === pdf && rendered.page === pageNumber;
   const viewSize = size?.page === pageNumber ? size : null;
+  const searchResult = found?.pdf === pdf && found.page === pageNumber && found.text === searchText
+    && found.fieldKey === fieldKey ? found : null;
+  const boxes = highlight ? [highlight] : searchResult?.boxes ?? [];
+
+  useEffect(() => {
+    if (!searchText) return;
+    let cancelled = false;
+    pdf.getPage(pageNumber).then((page) => findPdfEvidence(page, searchText, fieldKey)).then(
+      (matches) => { if (!cancelled) setFound({ pdf, page: pageNumber, text: searchText, fieldKey, boxes: matches }); },
+      () => { if (!cancelled) setFound({ pdf, page: pageNumber, text: searchText, fieldKey, boxes: [] }); },
+    );
+    return () => { cancelled = true; };
+  }, [pdf, pageNumber, searchText, fieldKey]);
+
+  useEffect(() => {
+    if (viewSize && searchResult?.boxes.length) scrollWithinContainer(foundRef.current, "center");
+  }, [viewSize, searchResult]);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,17 +259,24 @@ function PdfPage({
       style={{ width: viewSize ? `${Math.floor(viewSize.width)}px` : undefined, minHeight: viewSize ? undefined : 480 }}
     >
       <canvas ref={canvasRef} className="block max-w-full" aria-label={`Trang ${pageNumber}`} />
-      {highlight && highlight.length === 4 ? (
+      {boxes.map((box, index) => (
         <div
+          key={index}
+          ref={index === 0 ? foundRef : undefined}
           data-testid={`pdf-highlight-${pageNumber}`}
           className="pointer-events-none absolute rounded-xs border-2 border-action bg-action/20 shadow-[0_0_0_3px_rgba(0,113,227,0.15)]"
           style={{
-            left: `${highlight[0] * 100}%`,
-            top: `${highlight[1] * 100}%`,
-            width: `${Math.max(0, highlight[2] - highlight[0]) * 100}%`,
-            height: `${Math.max(0, highlight[3] - highlight[1]) * 100}%`,
+            left: `${box[0] * 100}%`,
+            top: `${box[1] * 100}%`,
+            width: `${(box[2] - box[0]) * 100}%`,
+            height: `${(box[3] - box[1]) * 100}%`,
           }}
         />
+      ))}
+      {isRendered && searchResult && !searchResult.boxes.length ? (
+        <p role="status" className="absolute inset-x-2 top-2 rounded bg-canvas px-2 py-1 type-caption text-ink-80">
+          Chưa xác định được vị trí chính xác của giá trị trên trang này.
+        </p>
       ) : null}
       {!isRendered && !error ? (
         <div className="absolute inset-0 flex items-center justify-center bg-pearl/70">
@@ -276,8 +317,11 @@ function cellLabel(value: unknown): string {
 
 function parseCellRef(ref: string | null): { sheet: string; row: number; col: number } | null {
   if (!ref) return null;
-  const [sheet, coord] = ref.split("!", 2);
-  const match = /^([A-Za-z]+)(\d+)$/.exec((coord ?? "").trim());
+  const separator = ref.lastIndexOf("!");
+  if (separator < 1) return null;
+  const name = ref.slice(0, separator).trim();
+  const sheet = name.startsWith("'") && name.endsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name;
+  const match = /^\$?([A-Za-z]+)\$?([1-9]\d*)$/.exec(ref.slice(separator + 1).trim());
   if (!sheet || !match) return null;
   return { sheet, row: Number(match[2]) - 1, col: columnToIndex(match[1]) };
 }
@@ -293,13 +337,15 @@ function ExcelViewer({ docId, evidence }: { docId: number; evidence: EvidenceTar
 
   const targetRow = target?.row;
   const targetCol = target?.col;
+  const targetSheet = target?.sheet;
   const grid = gridQuery.data;
   useEffect(() => {
     if (gridQuery.isPending || targetRow === undefined || targetCol === undefined) return;
+    if (!grid?.sheets.some((sheet) => sheet.name === targetSheet)) return;
     // Re-run when the grid arrives: on a fresh mount the effect fires while the
     // grid is still loading and cellRefs is empty, so the scroll would no-op.
     scrollWithinContainer(cellRefs.current[cellKey(targetRow, targetCol)] ?? null, "center");
-  }, [targetRow, targetCol, grid, gridQuery.isPending]);
+  }, [targetRow, targetCol, targetSheet, grid, gridQuery.isPending, evidence]);
 
   if (gridQuery.isPending) {
     return (
@@ -457,7 +503,7 @@ function ImageViewer({ docId, evidence }: { docId: number; evidence: EvidenceTar
 export function DocumentSource({ doc, evidence }: { doc: DocumentSummary; evidence: EvidenceTarget | null }) {
   const kind = docKind(doc);
 
-  if (kind === "pdf") return <PdfViewer docId={doc.id} evidence={evidence} />;
+  if (kind === "pdf") return <PdfViewer doc={doc} evidence={evidence} />;
   if (kind === "excel") return <ExcelViewer docId={doc.id} evidence={evidence} />;
   if (kind === "image") return <ImageViewer docId={doc.id} evidence={evidence} />;
   return (

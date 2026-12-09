@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExtractionsResponse, ShipmentDetail } from "../api/types";
+import type { ConsistencyReport, ExtractionsResponse, ReadinessCriterion, ShipmentDetail } from "../api/types";
 import ReviewPage from "./ReviewPage";
 import { api } from "../api/client";
 
@@ -120,10 +120,27 @@ function renderPage() {
 }
 
 describe("ReviewPage", () => {
+  it("shows a failed extraction status when the document timed out", async () => {
+    const first = extractions.documents[0];
+    const error = "Model không phản hồi trong 300s";
+    getExtractions.mockResolvedValue({
+      ...extractions,
+      documents: [{ ...first, document: { ...first.document, status: "FAILED", error }, fields: [] }],
+    });
+
+    renderPage();
+
+    const panel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
+    expect(within(panel).getByText("Trích xuất thất bại")).toBeTruthy();
+    expect(within(panel).getByText(error)).toBeTruthy();
+    expect(within(panel).queryByText("Đã xử lý xong")).toBeNull();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     getExtractions.mockResolvedValue(extractions);
     getShipment.mockResolvedValue(shipment);
+    vi.mocked(api.getConsistency).mockResolvedValue({ run: null, stale: false, findings: [], counts: { error: 0, warning: 0 } });
     listTemplates.mockResolvedValue([
       {
         version: "tokhai_import_v1",
@@ -181,6 +198,14 @@ describe("ReviewPage", () => {
   });
 
   it("shows the source documents on the left and the extracted values on the right", async () => {
+    const [packingList, ...others] = extractions.documents;
+    getExtractions.mockResolvedValueOnce({
+      ...extractions,
+      documents: [{
+        ...packingList,
+        fields: packingList.fields.map((field) => ({ ...field, review_status: "NEEDS_REVIEW" })),
+      }, ...others],
+    });
     renderPage();
 
     expect(await screen.findByText("UI-TEST-2026")).toBeTruthy();
@@ -189,7 +214,7 @@ describe("ReviewPage", () => {
 
     const valuePanel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
     expect(valuePanel).toBeTruthy();
-    expect(await within(valuePanel).findByText("Trọng lượng cả bì")).toBeTruthy();
+    expect(await within(valuePanel).findByText("Tổng khối lượng cả bì (Gross)")).toBeTruthy();
     expect(within(valuePanel).getByText("transport.gross_weight_kg")).toBeTruthy();
     expect(within(valuePanel).getByText("1.250")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Mẫu tờ khai cuối" })).toBeNull();
@@ -203,19 +228,228 @@ describe("ReviewPage", () => {
     const valuePanel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
     fireEvent.click(await within(valuePanel).findByText("transport.gross_weight_kg"));
 
-    expect(await screen.findByText(/Đang đánh dấu: Trọng lượng cả bì/)).toBeTruthy();
+    expect(await screen.findByText(/Đang đánh dấu: Tổng khối lượng cả bì/)).toBeTruthy();
+  });
+
+  it("shows each source-printed HS code once and locates its value on the PDF", async () => {
+    const first = extractions.documents[0];
+    getExtractions.mockResolvedValue({ ...extractions, documents: [{ ...first, printed_hs_codes: [
+      { value: "4407.97.0072", page: 1, bbox: [.4, .3, .5, .32] },
+      { value: "4407.97.0072", page: 1, bbox: [.4, .5, .5, .52] },
+    ] }] });
+    renderPage();
+
+    const panel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
+    expect(await within(panel).findByText("Mã HS ghi trên chứng từ")).toBeTruthy();
+    const search = within(panel).getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "4407970072" } });
+    expect(within(panel).getAllByRole("button", { name: /4407\.97\.0072.*Trang 1/ })).toHaveLength(1);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await screen.findByText(/Đang đánh dấu: Mã HS 4407\.97\.0072/)).toBeTruthy();
+  });
+
+  it("finds extracted fields without accents and opens the first source on Enter", async () => {
+    const first = extractions.documents[0];
+    getExtractions.mockResolvedValue({ ...extractions, documents: [{ ...first, fields: [...first.fields,
+      { ...first.fields[0], id: 108, field_key: "transport.loading_port", label_vi: "Cảng xếp hàng", raw_value: "Norfolk" },
+    ] }] });
+    renderPage();
+
+    const panel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
+    const input = await within(panel).findByRole("searchbox", { name: "Tìm trong giá trị trích xuất" });
+    fireEvent.change(input, { target: { value: "tong khoi luong" } });
+    expect(within(panel).getByText("1.250")).toBeTruthy();
+    expect(within(panel).queryByText("Norfolk")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText(/Đang đánh dấu: Tổng khối lượng cả bì/)).toBeTruthy();
+    fireEvent.change(input, { target: { value: "POL" } });
+    expect(within(panel).getByText("Norfolk")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "khong co gia tri nay" } });
+    expect(within(panel).getByText("Không tìm thấy giá trị phù hợp")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(within(panel).getByText("1.250")).toBeTruthy();
+    expect(within(panel).getByText("Norfolk")).toBeTruthy();
+  });
+
+  it("puts the title of each document before its fields and opens its first page", async () => {
+    const first = extractions.documents[0];
+    const field = first.fields[0];
+    getExtractions.mockResolvedValue({
+      ...extractions,
+      documents: [{
+        ...first,
+        document: { ...first.document, filename: "bundle.pdf", page_count: 4 },
+        sections: [
+          { id: 21, title: "PURCHASE CONTRACT", doc_type: "SALES_CONTRACT_PO", page_start: 1, page_end: 1 },
+          { id: 22, title: "COMMERCIAL INVOICE", doc_type: "COMMERCIAL_INVOICE", page_start: 2, page_end: 2 },
+          { id: 23, title: "PACKING LIST", doc_type: "PACKING_LIST", page_start: 3, page_end: 4 },
+        ],
+        fields: [
+          { ...field, id: 101, section_id: 21, page: 1, field_key: "document.doc_number", label_vi: "Số chứng từ", raw_value: "CT-001", unit: null },
+          { ...field, id: 102, section_id: 22, page: 2, field_key: "document.doc_number", label_vi: "Số chứng từ", raw_value: "INV-001", unit: null },
+          { ...field, id: 103, section_id: 23, page: 4 },
+        ],
+      }],
+    });
+    renderPage();
+
+    const panel = within(await screen.findByRole("region", { name: "Giá trị trích xuất" }));
+    const contract = await panel.findByRole("heading", { name: "PURCHASE CONTRACT" });
+    const invoice = panel.getByRole("heading", { name: "COMMERCIAL INVOICE" });
+    const packing = panel.getByRole("heading", { name: "PACKING LIST" });
+    const contractRow = panel.getByRole("row", { name: "Số chứng từ: CT-001" });
+    const invoiceRow = panel.getByRole("row", { name: "Số chứng từ: INV-001" });
+    const packingRow = panel.getByRole("row", { name: "Tổng khối lượng cả bì (Gross): 1.250" });
+    const displayedRows = panel.getAllByRole("row");
+    const totalHeading = panel.getByRole("heading", { name: "Tổng cộng trên chứng từ" });
+    expect(displayedRows.slice(1)).toEqual([
+      contract.closest("tr"), contractRow, invoice.closest("tr"), invoiceRow, packing.closest("tr"), totalHeading.closest("tr"), packingRow,
+    ]);
+    fireEvent.click(invoiceRow);
+    expect(invoiceRow.getAttribute("aria-current")).toBe("true");
+    expect(contractRow.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(panel.getByRole("button", { name: "PACKING LIST" }));
+    expect(await screen.findByText(/Đang đánh dấu: PACKING LIST · trang 3/)).toBeTruthy();
+  });
+
+  it("keeps the invoice table above printed totals and shipping details", async () => {
+    const first = extractions.documents[0];
+    const field = (id: number, label: string, y: number, x: number) => ({
+      ...first.fields[0], id, label_vi: label, field_key: label, raw_value: label, unit: null,
+      bbox: [x, y, x + .05, y + .01],
+    });
+    getExtractions.mockResolvedValue({
+      shipment_id: 1,
+      documents: [{
+        ...first,
+        table_headings: [{ page: 1, title: "DESCRIPTION – QUANTITY – PRICE", bbox: [.1, .2, .6, .23] }],
+        fields: [field(102, "Tàu", .48, .2), field(100, "Bên phát hành", .1, .2), field(101, "Tổng trị giá", .4, .5)],
+        line_items: [{
+          id: 201, seq: 1, description: null, raw_description: null, spec: null,
+          quantity: null, unit: null, unit_price: null, amount: null,
+          fields: [{ ...field(104, "Thành tiền", .302, .7), line_item_id: 201 },
+                   { ...field(103, "Mô tả hàng", .306, .3), line_item_id: 201 }],
+        }],
+      }],
+    });
+    renderPage();
+    await screen.findByRole("row", { name: "Bên phát hành: Bên phát hành" });
+    const panel = within(screen.getByRole("region", { name: "Giá trị trích xuất" }));
+    expect(panel.getAllByRole("row").slice(1).map((row) => row.getAttribute("aria-label") ?? row.textContent)).toEqual([
+      "Bên phát hành: Bên phát hành", "DESCRIPTION – QUANTITY – PRICE", "Mô tả hàng: Mô tả hàng", "Thành tiền: Thành tiền",
+      "Tổng trị giá: Tổng trị giá", "Tàu: Tàu",
+    ]);
   });
 
   it("marks the evidence from the keyboard as well", async () => {
     renderPage();
 
     const valuePanel = await screen.findByRole("region", { name: "Giá trị trích xuất" });
-    const row = await within(valuePanel).findByRole("row", { name: /Trọng lượng cả bì/ });
+    const row = await within(valuePanel).findByRole("row", { name: /Tổng khối lượng cả bì/ });
     expect(row.getAttribute("tabindex")).toBe("0");
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
 
-    expect(await screen.findByText(/Đang đánh dấu: Trọng lượng cả bì/)).toBeTruthy();
+    expect(await screen.findByText(/Đang đánh dấu: Tổng khối lượng cả bì/)).toBeTruthy();
+  });
+
+  it("keeps party details beside their name and renders transportation totals under a heading", async () => {
+    const first = extractions.documents[0];
+    const field = (id: number, field_key: string, label_vi: string, raw_value: string, bbox: number[] | null) => ({
+      ...first.fields[0], id, field_key, label_vi, raw_value, bbox, unit: null,
+    });
+    getExtractions.mockResolvedValue({
+      shipment_id: 1,
+      documents: [{
+        ...first, document: {...first.document, doc_type: "ARRIVAL_NOTICE"},
+        fields: [
+          field(1, "party.shipper", "Người gửi hàng", "SHIPPER LLC", [.06, .1, .2, .12]),
+          field(2, "transport.arrival_date", "ETA", "09 Jun", [.38, .26, .52, .28]),
+          field(3, "party.shipper.address", "Địa chỉ", "317 Libbey Ave", null),
+          field(4, "party.shipper.phone", "Điện thoại", "781-000-0000", null),
+          field(5, "party.consignee.country_code", "Mã nước", "VN", [.57, .31, .59, .32]),
+          field(6, "party.consignee", "Người nhận hàng", "IMPORTER CO", null),
+          field(7, "transport.gross_weight_kg", "Khối lượng gross", "45911", [.55, .55, .61, .56]),
+          field(8, "transport.gross_weight_unit", "Đơn vị gross", "KG", [.56, .55, .61, .56]),
+          field(9, "transport.volume_cbm", "Thể tích", "86.678", [.55, .56, .61, .58]),
+        ],
+      }],
+    });
+    renderPage();
+    const panel = within(await screen.findByRole("region", { name: "Giá trị trích xuất" }));
+    const ordered = panel.getAllByRole("row").map((row) => row.getAttribute("aria-label") ?? row.textContent);
+    expect(ordered.slice(1, 8)).toEqual([
+      "Người gửi hàng: SHIPPER LLC", "Địa chỉ: 317 Libbey Ave", "Điện thoại: 781-000-0000",
+      "Người nhận hàng: IMPORTER CO", "Mã nước: VN", "ETA: 09 Jun", "Tổng cộng trên chứng từ",
+    ]);
+    const gross = panel.getByRole("row", {name: "Tổng khối lượng cả bì (Gross): 45911"});
+    expect(within(gross).getByText("KG")).toBeTruthy();
+    expect(panel.getByRole("row", {name: "Tổng thể tích hàng: 86.678"})).toBeTruthy();
+  });
+
+  it("puts a customs address beneath its party name and opens the original page", async () => {
+    const first = extractions.documents[0];
+    const field = first.fields[0];
+    getExtractions.mockResolvedValue({ ...extractions, documents: [{
+      ...first,
+      document: { ...first.document, page_count: 3 },
+      sections: [
+        { id: 21, title: "TỜ KHAI", doc_type: "CUSTOMS_DECLARATION", page_start: 1, page_end: 2 },
+        { id: 22, title: "TỜ KHAI KHÁC", doc_type: "CUSTOMS_DECLARATION", page_start: 3, page_end: 3 },
+      ],
+      fields: [
+        { ...field, id: 103, section_id: 21, page: 2, field_key: "declaration.importer_address", label_vi: "Địa chỉ người nhập khẩu",
+          raw_value: "42 Main Street", unit: null, bbox: [.1, .2, .2, .3] },
+        { ...field, id: 101, section_id: 21, page: 1, field_key: "declaration.importer_name", label_vi: "Người nhập khẩu",
+          raw_value: "IMPORT CO", unit: null, bbox: [.1, .1, .2, .12] },
+        { ...field, id: 102, section_id: 21, page: 1, field_key: "declaration.declaration_no", label_vi: "Số tờ khai",
+          raw_value: "1234", unit: null, bbox: [.1, .3, .2, .35] },
+        { ...field, id: 104, section_id: 22, page: 3, field_key: "declaration.importer_address", label_vi: "Địa chỉ người nhập khẩu",
+          raw_value: "111 Other Street", unit: null },
+      ],
+    }] });
+    renderPage();
+    const panel = within(await screen.findByRole("region", {name: "Giá trị trích xuất"}));
+    const name = await panel.findByRole("row", {name: "Người nhập khẩu: IMPORT CO"});
+    const address = panel.getByRole("row", {name: "Địa chỉ người nhập khẩu: 42 Main Street"});
+    const otherAddress = panel.getByRole("row", {name: "Địa chỉ người nhập khẩu: 111 Other Street"});
+    expect(name.nextElementSibling).toBe(address);
+    expect(address.nextElementSibling?.getAttribute("aria-label")).toBe("Số tờ khai: 1234");
+    expect(otherAddress.previousElementSibling?.textContent).toContain("TỜ KHAI KHÁC");
+    fireEvent.click(address);
+    expect(await screen.findByText(/Đang đánh dấu: Địa chỉ người nhập khẩu · trang 2/)).toBeTruthy();
+  });
+
+  it("shows each packing tally's port labels and container below its totals", async () => {
+    const first = extractions.documents[0];
+    const fields = [3, 4].flatMap((page) => {
+      const field = (id: number, field_key: string, label_vi: string, raw_value: string, top: number) => ({
+        ...first.fields[0], id: page * 10 + id, field_key, label_vi, raw_value,
+        page, section_id: 23, unit: null, bbox: [.1, top, .2, top + .008],
+      });
+      return [field(1, "packing.bundle_order_no", "Số đơn hàng", `5329-10${page - 2}`, .2),
+        field(2, "packing.total_bundles", "Tổng số bó", "14", .6),
+        field(3, "transport.container_no", "Số container", `TXGU410110${page}`, .65),
+        field(4, "transport.loading_port", "Cảng xếp hàng", "NORFOLK", .68),
+        field(5, "transport.delivery_place", "Nơi giao hàng", "HO CHI MINH CITY", .7)];
+    });
+    getExtractions.mockResolvedValue({ ...extractions, documents: [{ ...first,
+      document: { ...first.document, page_count: 4 },
+      sections: [{ id: 23, title: "PACKING LIST", doc_type: "PACKING_LIST", page_start: 3, page_end: 4 }], fields,
+    }] });
+    renderPage();
+    const panel = within(await screen.findByRole("region", {name: "Giá trị trích xuất"}));
+    const loading = await panel.findAllByRole("row", {name: "Cảng xếp hàng (POL): NORFOLK"});
+    const delivery = panel.getAllByRole("row", {name: "Nơi giao hàng (Port of Delivery): HO CHI MINH CITY"});
+    expect(panel.getAllByRole("heading", {name: "Tuyến vận chuyển của bảng kê"})).toHaveLength(2);
+    for (let i = 0; i < loading.length; i += 1) {
+      const container = loading[i].previousElementSibling!;
+      expect(container.getAttribute("aria-label")).toBe(`Số container: TXGU410110${3 + i}`);
+      expect(container.previousElementSibling?.previousElementSibling?.getAttribute("aria-label")).toBe("Tổng số bó: 14");
+      expect(loading[i].nextElementSibling).toBe(delivery[i]);
+    }
+    fireEvent.click(delivery[1]);
+    expect(await screen.findByText(/Đang đánh dấu: Nơi giao hàng \(Port of Delivery\) · trang 4/)).toBeTruthy();
   });
 
   it("switches to the final template and back to the extracted values", async () => {
@@ -283,8 +517,54 @@ describe("ReviewPage", () => {
     });
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Kiểm tra chéo" }));
-    expect(await screen.findByText("Không phát hiện thông tin lệch giữa các chứng từ")).toBeTruthy();
+    expect(await screen.findByText("Chưa có dữ liệu đủ điều kiện đối chiếu")).toBeTruthy();
     expect(api.getConsistency).toHaveBeenCalledWith(1);
+  });
+
+  it("flags missing required documents, ignored duplicates and business mismatches", async () => {
+    const invoice: ReadinessCriterion = {
+      key: "document.invoice", group: "Chứng từ", label: "Hóa đơn thương mại hoặc chứng từ tương đương",
+      method: "Chứng từ", required: true, status: "MISSING", status_label: "Thiếu", value: null,
+      sources: [], document_sources: [], basis: "", basis_url: "", comparison: "", finding_ids: [],
+      editable: true, document: "STANDARD", decision: null, reason: null,
+    };
+    const report: ConsistencyReport = {
+      run: null, stale: false, counts: { error: 1, warning: 0 },
+      findings: [{
+        id: 10, category: "weight", title: "Tổng khối lượng không khớp",
+        explanation: "Hai chứng từ cùng phạm vi ghi tổng khác nhau.", severity: "ERROR",
+        dismissed: false, dismiss_note: null, values: [],
+      }],
+      readiness: {
+        ready: false, snapshot: "test", check_current: true, scope_issue: null,
+        criteria: [invoice, { ...invoice, key: "document.origin", label: "C/O", required: false, document: "CONDITIONAL" }],
+        missing: 1, verify: 0, blocking_findings: [10],
+      },
+    };
+    getShipment.mockResolvedValue({
+      ...shipment, document_duplicates: {
+        ignored_uploads: [{ document_id: 10, filename: "packing-copy.pdf", existing_filename: "packing-list.pdf" }],
+        possible_versions: [],
+      },
+    });
+    vi.mocked(api.getConsistency).mockResolvedValue(report);
+    const first = renderPage();
+    const alerts = (await screen.findByText("Cảnh báo hồ sơ chứng từ")).closest("details")!;
+    fireEvent.click(alerts.querySelector("summary")!);
+    expect(await within(alerts).findByText(invoice.label)).toBeTruthy();
+    expect(within(alerts).getByText(/packing-copy.pdf trùng nội dung/)).toBeTruthy();
+    expect(within(alerts).getByText(/Tổng khối lượng không khớp/)).toBeTruthy();
+    expect(within(alerts).queryByText("C/O")).toBeNull();
+    first.unmount();
+
+    const { document } = extractions.documents[0];
+    getExtractions.mockResolvedValue({
+      ...extractions, documents: [{ ...extractions.documents[0], document: { ...document, status: "FAILED" } }],
+    });
+    renderPage();
+    const failed = (await screen.findByText("Cảnh báo hồ sơ chứng từ")).closest("details")!;
+    expect(within(failed).getByText(/Tệp xử lý thất bại/)).toBeTruthy();
+    expect(within(failed).queryByText(invoice.label)).toBeNull();
   });
 });
 

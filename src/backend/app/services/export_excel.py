@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.cell.cell import MergedCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, MergedCell
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -67,6 +67,86 @@ def load_mapping(template_version: str = DEFAULT_TEMPLATE_VERSION) -> tuple[dict
 
 
 VERIFY_TEMPLATE_VERSION = "verify_sheet_v1"
+CONSISTENCY_SHEET = "KIEM_TRA_CHEO"
+
+
+def add_consistency_sheet(workbook, report: dict | None) -> None:
+    if report is None:
+        return
+    sheet = workbook.create_sheet(CONSISTENCY_SHEET)
+    sheet.append(["Lần kiểm tra", "Phạm vi", "Nhóm", "Trường / đầu ra", "Kết quả", "Rủi ro", "Nguyên nhân",
+                  "Xử lý đề xuất", "File A", "Loại A", "Trang / ô A", "Giá trị gốc A", "Chuẩn / quy đổi A",
+                  "File B", "Loại B", "Trang / ô B", "Giá trị gốc B", "Chuẩn / quy đổi B",
+                  "Nguồn bổ sung", "Giá trị tính", "Đã bỏ qua", "Tiêu đề chứng từ A", "Tiêu đề chứng từ B", "Mã kết quả",
+                  "Đối tượng đối chiếu"])
+    statuses = {"MATCH": "Khớp", "MISMATCH": "Chênh lệch cần xác minh", "VERIFY": "Chênh lệch cần xác minh",
+                "MISSING": "Thiếu dữ liệu", "NOT_APPLICABLE": "Không áp dụng"}
+    severity = {"ERROR": "Nghiêm trọng", "WARNING": "Cảnh báo", "INFO": "Tham khảo"}
+    status_colors = {"MATCH": "EAF6EF", "MISMATCH": "FFF7E6", "VERIFY": "FFF7E6", "MISSING": "FDECEB", "NOT_APPLICABLE": "F3F4F6"}
+    scopes = {"INTERNAL": "Nội bộ", "WITHIN_FILE": "Trong cùng file", "ACROSS_FILES": "Giữa các file"}
+    for finding in report.get("findings", ()):
+        source_rows = []
+        for source in finding.get("sources", ()):
+            refs = [value for value in finding["values"] if value.get("source_id") == source["id"]]
+            locations = " | ".join(
+                value.get("cell_ref") or (f"Trang {value['page']}" if value.get("page") else "Chưa rõ")
+                for value in refs
+            )
+            originals = " | ".join(f"{value['label']}: {value.get('raw_value') or ''}" for value in refs)
+            normalized = (finding.get("comparison_values") or {}).get(source["id"]) or " | ".join(
+                value["normalized_value"] for value in refs if value.get("normalized_value")
+            )
+            source_rows.append([source["filename"], source["doc_type"], locations, originals, normalized, source.get("title")])
+        extra = " | ".join(" / ".join(str(value or "") for value in source) for source in source_rows[2:])
+        pairs = source_rows[:2] + [[None] * 6 for _ in range(max(0, 2 - len(source_rows)))]
+        record = [
+            (report.get("run") or {}).get("id"), scopes.get(finding.get("scope")), finding.get("group_id"),
+            finding["title"], statuses[finding["status"]], severity[finding["severity"]],
+            finding["explanation"], finding.get("recommendation"), *pairs[0][:5], *pairs[1][:5], extra,
+            finding.get("calculated_value"), "Có" if finding.get("dismissed") else "", pairs[0][5], pairs[1][5], finding.get("id"),
+            finding.get("subject"),
+        ]
+        sheet.append([ILLEGAL_CHARACTERS_RE.sub("", value)[:32767] if isinstance(value, str) else value for value in record])
+        sheet.cell(sheet.max_row, 5).fill = PatternFill("solid", fgColor=status_colors[finding["status"]])
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+    for column, cell in enumerate(sheet[1], 1):
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="EAF2FD")
+        sheet.column_dimensions[get_column_letter(column)].width = 37 if column in {7, 8, 12, 17, 19, 22, 23} else 21
+    sheet.freeze_panes = "E2"
+    sheet.auto_filter.ref = sheet.dimensions
+    if report.get("readiness"):
+        add_readiness_sheet(workbook, report["readiness"])
+
+
+def add_readiness_sheet(workbook, readiness: dict) -> None:
+    sheet = workbook.create_sheet("SAN_SANG_KHAI_BAO")
+    blockers = readiness.get("blocking_findings", [])
+    sheet.append(["Đủ thông tin đã xác minh" if readiness["ready"] else "Chưa sẵn sàng khai báo",
+                  readiness.get("scope_issue") or ("Đã cập nhật đối chiếu" if readiness["check_current"] else "Cần chạy lại đối chiếu"),
+                  f"{len(blockers)} sai lệch ảnh hưởng lớn cần xử lý" if blockers else None])
+    sheet.append(["Nhóm", "Chỉ tiêu", "Mức độ đầy đủ", "Bắt buộc", "Giá trị", "Cách xác minh", "Chứng từ / giá trị gốc",
+                  "Căn cứ rà soát", "Xác nhận nghiệp vụ", "Mã kết quả đối chiếu", "Trạng thái đối chiếu"])
+    for entry in readiness["criteria"]:
+        sources = [f"{v['filename']} · {v.get('cell_ref') or ('tr. ' + str(v['page']) if v.get('page') else '')} · "
+                   f"{v.get('raw_value') or v.get('value') or ''}" for v in entry["sources"]]
+        sources.extend(src["filename"] for src in entry["document_sources"] if src["filename"] not in " | ".join(sources))
+        record = [entry["group"], entry["label"], entry["status_label"], "Có" if entry["required"] else "",
+                  entry["value"], entry["method"], " | ".join(sources), f"{entry['basis']} {entry['basis_url']}",
+                  entry["reason"], ", ".join(map(str, entry["finding_ids"])), entry["comparison"]]
+        sheet.append([ILLEGAL_CHARACTERS_RE.sub("", value)[:32767] if isinstance(value, str) else value for value in record])
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+    for i, width in enumerate((24, 46, 38, 12, 36, 32, 65, 70, 40, 24, 34), 1):
+        sheet.column_dimensions[get_column_letter(i)].width = width
+        cell = sheet.cell(2, i)
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="EAF2FD")
+    sheet.freeze_panes = "C3"
+    sheet.auto_filter.ref = f"A2:K{sheet.max_row}"
 
 
 def load_verify_mapping() -> dict[str, Any]:
@@ -90,6 +170,7 @@ def write_verify_export(
     template_version: str = VERIFY_TEMPLATE_VERSION,
     export_dir: Path | None = None,
     today: date | None = None,
+    consistency: dict | None = None,
 ) -> ExportOutcome:
     """Write one row per extracted field so the user can check files against the final xlsx."""
     wb = Workbook()
@@ -147,6 +228,7 @@ def write_verify_export(
     while out_path.exists():
         out_path = out_dir / f"{base_name}_{seq}.xlsx"
         seq += 1
+    add_consistency_sheet(wb, consistency)
     wb.save(out_path)
 
     warnings: list[str] = []
@@ -206,6 +288,7 @@ def write_export(
     template_version: str = DEFAULT_TEMPLATE_VERSION,
     export_dir: Path | None = None,
     today: date | None = None,
+    consistency: dict | None = None,
 ) -> ExportOutcome:
     mapping, template_path = load_mapping(template_version)
     if mapping.get("layout") == "page_blocks":
@@ -302,6 +385,7 @@ def write_export(
     while out_path.exists():
         out_path = out_dir / f"{base_name}_{seq}.xlsx"
         seq += 1
+    add_consistency_sheet(wb, consistency)
     wb.save(out_path)
 
     problems = verify_round_trip(out_path, mapping, values, line_items)

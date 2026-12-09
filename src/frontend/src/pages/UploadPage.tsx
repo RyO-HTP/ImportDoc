@@ -1,7 +1,8 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { documentTypeOptions as DOC_TYPES } from "../api/documentTypes";
 import type { DocumentSummary } from "../api/types";
 import {
   Button,
@@ -15,20 +16,6 @@ import {
   Spinner,
   StatusBadge,
 } from "../components/ui";
-
-const DOC_TYPES = [
-  { value: "COMMERCIAL_INVOICE", label: "Hóa đơn thương mại" },
-  { value: "PACKING_LIST", label: "Phiếu đóng gói" },
-  { value: "TRANSPORT_DOCUMENT", label: "Chứng từ vận tải" },
-  { value: "ARRIVAL_NOTICE", label: "Giấy báo hàng đến" },
-  { value: "SALES_CONTRACT_PO", label: "Hợp đồng mua bán / PO" },
-  { value: "SERVICE_CONTRACT", label: "Hợp đồng dịch vụ" },
-  { value: "EXPORT_DECLARATION", label: "Tờ khai xuất khẩu" },
-  { value: "CERTIFICATE_OF_ORIGIN", label: "Giấy chứng nhận xuất xứ" },
-  { value: "INSURANCE_POLICY", label: "Chứng từ bảo hiểm" },
-  { value: "PHYTOSANITARY_CERTIFICATE", label: "Giấy chứng nhận kiểm dịch thực vật" },
-  { value: "OTHER", label: "Khác" },
-] as const;
 
 const ACCEPT = ".pdf,.xls,.xlsx,.xlsm,.jpg,.jpeg,.png";
 const ALLOWED_TYPES = new Set(["pdf", "xls", "xlsx", "xlsm", "jpg", "jpeg", "png"]);
@@ -55,31 +42,55 @@ function isFileAllowed(file: File): boolean {
   return ALLOWED_TYPES.has(ext);
 }
 
-function UploadResults({ results }: { results: UploadResult[] }) {
+function RemoveUploadButton({ doc, busy, onRemove }: {
+  doc: DocumentSummary; busy: boolean; onRemove: (doc: DocumentSummary) => void;
+}) {
+  if (!["UPLOADED", "CLASSIFIED", "FAILED"].includes(doc.status)) return null;
+  return (
+    <button type="button" aria-label={`Xóa tệp ${doc.filename}`} disabled={busy}
+      className="type-caption shrink-0 text-critical hover:underline disabled:opacity-40"
+      onClick={() => onRemove(doc)}>
+      Xóa tệp
+    </button>
+  );
+}
+
+function UploadResults({ results, documents, busy, onRemove }: {
+  results: UploadResult[];
+  documents: DocumentSummary[];
+  busy: boolean;
+  onRemove: (doc: DocumentSummary) => void;
+}) {
   if (results.length === 0) return null;
   return (
     <ul className={`${CARD} mt-4 list-none p-0`}>
-      {results.map((result, index) => (
-        <li
-          key={`${result.filename}-${index}`}
-          className={`flex items-start justify-between gap-4 px-6 py-4 ${index > 0 ? "border-t border-divider" : ""}`}
-        >
-          <div className="min-w-0">
-            <p className="type-body truncate text-ink">{result.filename}</p>
-            {result.error && <p className="type-caption mt-1 text-critical">{result.error}</p>}
-          </div>
-          <div className="shrink-0">
-            <LocalizedStatus tone={uploadTone(result.status)}>
-              {UPLOAD_STATUS_LABEL[result.status] ?? result.status}
-            </LocalizedStatus>
-          </div>
-        </li>
-      ))}
+      {results.map((result, index) => {
+        const doc = result.status === "DUPLICATE" ? undefined : documents.find((item) => item.id === result.document_id);
+        return (
+          <li
+            key={`${result.filename}-${index}`}
+            className={`flex flex-wrap items-start justify-between gap-4 px-6 py-4 ${index > 0 ? "border-t border-divider" : ""}`}
+          >
+            <div className="min-w-0">
+              <p className="type-body truncate text-ink">{result.filename}</p>
+              {result.error && <p className="type-caption mt-1 text-critical">{result.error}</p>}
+            </div>
+            <div className="flex shrink-0 items-center gap-3">
+              <LocalizedStatus tone={uploadTone(result.status)}>
+                {UPLOAD_STATUS_LABEL[result.status] ?? result.status}
+              </LocalizedStatus>
+              {doc ? <RemoveUploadButton doc={doc} busy={busy} onRemove={onRemove} /> : null}
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
-function DocumentRow({ shipmentId, doc }: { shipmentId: number; doc: DocumentSummary }) {
+function DocumentRow({ shipmentId, doc, busy, onRemove }: {
+  shipmentId: number; doc: DocumentSummary; busy: boolean; onRemove: (doc: DocumentSummary) => void;
+}) {
   const queryClient = useQueryClient();
 
   const reclassify = useMutation({
@@ -112,7 +123,7 @@ function DocumentRow({ shipmentId, doc }: { shipmentId: number; doc: DocumentSum
               const next = e.target.value;
               if (next && next !== doc.doc_type) reclassify.mutate(next);
             }}
-            disabled={reclassify.isPending}
+            disabled={busy || reclassify.isPending}
             aria-label={`Loại chứng từ cho ${doc.filename}`}
             className="h-11 rounded-pill border border-hairline bg-canvas px-4 type-caption text-ink transition-colors duration-150 focus:border-action focus:outline-none disabled:opacity-40"
           >
@@ -126,6 +137,7 @@ function DocumentRow({ shipmentId, doc }: { shipmentId: number; doc: DocumentSum
             ))}
           </select>
           <StatusBadge status={doc.status} />
+          <RemoveUploadButton doc={doc} busy={busy || reclassify.isPending} onRemove={onRemove} />
         </div>
       </div>
 
@@ -169,6 +181,8 @@ function DocumentRow({ shipmentId, doc }: { shipmentId: number; doc: DocumentSum
 
 export default function UploadPage() {
   const params = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const supplement = searchParams.get("mode") === "append";
   const shipmentId = Number(params.id);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -187,26 +201,52 @@ export default function UploadPage() {
     mutationFn: (files: File[]) => api.uploadDocuments(shipmentId, files),
     onSuccess: async (response) => {
       setUploadResults(response.documents);
-      await queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] }),
+        queryClient.invalidateQueries({ queryKey: ["shipments"] }),
+      ]);
+    },
+  });
+  const removeMutation = useMutation({
+    mutationFn: (documentId: number) => api.deleteUploadedDocument(shipmentId, documentId),
+    onSuccess: async (_, documentId) => {
+      setUploadResults((results) => results.filter((row) => row.document_id !== documentId));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] }),
+        queryClient.invalidateQueries({ queryKey: ["shipments"] }),
+        queryClient.invalidateQueries({ queryKey: ["extractions", shipmentId] }),
+        queryClient.invalidateQueries({ queryKey: ["verify-preview", shipmentId] }),
+      ]);
     },
   });
 
   const shipment = shipmentQuery.data;
   const hasProcessed = shipment?.documents.some((doc) => doc.status === "EXTRACTED") ?? false;
+  const pendingIds = shipment?.documents
+    .filter((doc) => doc.status === "UPLOADED" || doc.status === "CLASSIFIED")
+    .map((doc) => doc.id) ?? [];
 
   const processMutation = useMutation({
-    // Once anything is extracted, the run is a re-process: without force the
-    // backend skips every EXTRACTED document and the job finishes as a no-op.
-    mutationFn: () => api.process(shipmentId, undefined, hasProcessed),
+    mutationFn: () => supplement
+      ? api.process(shipmentId, pendingIds, false)
+      : api.process(shipmentId, undefined, hasProcessed),
     onSuccess: () => {
-      // The progress page owns the run: it polls the job, shows each stage and
-      // hands off to the review page when the extraction is done.
+      // A cached completed job would send the progress page back to review immediately.
+      queryClient.removeQueries({ queryKey: ["progress", shipmentId], exact: true });
+      void queryClient.invalidateQueries({ queryKey: ["shipments"] });
       navigate(`/shipments/${shipmentId}/processing`);
     },
   });
+  const documentActionPending = uploadMutation.isPending || removeMutation.isPending || processMutation.isPending;
+
+  function removeFile(doc: DocumentSummary) {
+    if (!documentActionPending && window.confirm(`Xóa tệp “${doc.filename}” khỏi lô hàng?`)) {
+      removeMutation.mutate(doc.id);
+    }
+  }
 
   function handleFiles(fileList: FileList | File[] | null) {
-    if (!fileList) return;
+    if (!fileList || documentActionPending) return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
@@ -260,7 +300,7 @@ export default function UploadPage() {
     <Section tone="light">
       <Container width="content">
         <PageHeader
-          eyebrow="Tải lên chứng từ"
+          eyebrow={supplement ? "Bổ sung tệp cho lô hàng" : "Tải lên chứng từ"}
           title={shipment.code}
           subtitle={shipment.customer_name ?? undefined}
         />
@@ -318,7 +358,11 @@ export default function UploadPage() {
             </Callout>
           </div>
         )}
-        <UploadResults results={uploadResults} />
+        {removeMutation.isError && (
+          <Callout tone="critical" title="Không xóa được tệp">{removeMutation.error.message}</Callout>
+        )}
+        <UploadResults results={uploadResults} documents={shipment.documents}
+          busy={documentActionPending} onRemove={removeFile} />
 
         <div className="mt-12 mb-4 flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -334,9 +378,9 @@ export default function UploadPage() {
             <Button
               variant="primary"
               onClick={() => processMutation.mutate()}
-              disabled={isProcessing || shipment.documents.length === 0}
+              disabled={documentActionPending || (supplement ? !pendingIds.length : !shipment.documents.length)}
             >
-              {isProcessing ? "Đang bắt đầu…" : hasProcessed ? "Xử lý lại" : "Xử lý chứng từ"}
+              {isProcessing ? "Đang bắt đầu…" : supplement ? "Xử lý tệp bổ sung" : hasProcessed ? "Xử lý lại" : "Xử lý chứng từ"}
             </Button>
           </div>
         </div>
@@ -358,7 +402,7 @@ export default function UploadPage() {
           <ul className={`${CARD} list-none p-0`}>
             {shipment.documents.map((doc, index) => (
               <li key={doc.id} className={index > 0 ? "border-t border-divider" : ""}>
-                <DocumentRow shipmentId={shipmentId} doc={doc} />
+                <DocumentRow shipmentId={shipmentId} doc={doc} busy={documentActionPending} onRemove={removeFile} />
               </li>
             ))}
           </ul>

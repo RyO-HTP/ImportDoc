@@ -1,0 +1,15 @@
+name: importdoc-demo-1202
+
+services:
+  demo-link:
+    image: ngrok/ngrok:latest
+    command: ["http", "--log=stdout", "--inspect=false", "http://frontend:80"]
+    env_file: ../.env.ngrok
+    restart: unless-stopped
+    networks:
+      - demo
+
+networks:
+  demo:
+    external: true
+    name: importdoc-demo-1202_default

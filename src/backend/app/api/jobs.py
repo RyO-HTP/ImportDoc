@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import record_audit
@@ -25,6 +25,7 @@ async def start_process(
     session: AsyncSession = Depends(get_session),
 ):
     """Queue extraction work. The durable job row is picked up by the worker process."""
+    await session.execute(text("BEGIN IMMEDIATE"))
     shipment = await session.get(Shipment, shipment_id)
     if shipment is None:
         raise HTTPException(404, "Không tìm thấy shipment")

@@ -53,6 +53,8 @@ class DocumentSection:
     classification_evidence: str
     text_chars: int = 0
     pages: list[int] = field(default_factory=list)
+    page_metadata: list[dict] = field(default_factory=list)
+    document_number: str | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -63,6 +65,7 @@ class DocumentSection:
             "classification_evidence": self.classification_evidence,
             "text_chars": self.text_chars,
             "pages": self.pages,
+            "page_metadata": self.page_metadata,
         }
 
 
@@ -170,7 +173,8 @@ def page_text_for_prompt(manifest: PageManifest, budget: int = MAX_TEXT_CHARS_PE
     return text[:budget]
 
 
-def group_sections(manifests: list[PageManifest], page_types: list[str | None]) -> list[DocumentSection]:
+def group_sections(manifests: list[PageManifest], page_types: list[str | None],
+                   page_details: list[dict] | None = None) -> list[DocumentSection]:
     """Group adjacent pages of the same logical document.
 
     `page_types` holds one type per page (already normalised) or None when the page
@@ -185,10 +189,19 @@ def group_sections(manifests: list[PageManifest], page_types: list[str | None]) 
     current: DocumentSection | None = None
     for manifest in manifests:
         page_type = (page_types[manifest.index] if manifest.index < len(page_types) else None) or SECTION_UNKNOWN
-        if current is not None and current.section_type == page_type and page_type != SECTION_UNKNOWN:
+        detail = page_details[manifest.index] if page_details and manifest.index < len(page_details) else {}
+        own_number = detail.get("document_number")
+        same_number = not current or not own_number or not current.document_number or (
+            own_number.strip().casefold() == current.document_number.strip().casefold()
+        )
+        page = {"page": manifest.index + 1, "doc_type": page_type, "title": detail.get("title"),
+                "confidence": detail.get("confidence")}
+        if current is not None and current.section_type == page_type and page_type not in {SECTION_UNKNOWN, "OTHER"} and same_number:
             current.page_end = manifest.index
             current.pages.append(manifest.index)
+            current.page_metadata.append(page)
             current.text_chars += manifest.text_chars
+            current.document_number = current.document_number or own_number
             continue
         current = DocumentSection(
             page_start=manifest.index,
@@ -198,6 +211,8 @@ def group_sections(manifests: list[PageManifest], page_types: list[str | None]) 
             classification_evidence="",
             text_chars=manifest.text_chars,
             pages=[manifest.index],
+            page_metadata=[page],
+            document_number=own_number,
         )
         sections.append(current)
     types = {s.section_type for s in sections if s.section_type != SECTION_UNKNOWN}

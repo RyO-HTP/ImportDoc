@@ -122,6 +122,7 @@ export default function ProcessingPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [restarted, setRestarted] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
   const navigatedRef = useRef(false);
 
   const progressQuery = useQuery({
@@ -150,28 +151,35 @@ export default function ProcessingPage() {
   const documents = shipmentQuery.data?.documents ?? [];
   const isRunning = job?.status === "PENDING" || job?.status === "RUNNING" || !job;
   const failed = job?.status === "FAILED";
+  const hasErrors = failed || (job?.status === "DONE" && Boolean(job.error));
 
   useEffect(() => {
     if (job?.status !== "DONE" || navigatedRef.current) return;
     navigatedRef.current = true;
     void queryClient.invalidateQueries({ queryKey: ["extractions", shipmentId] });
     void queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] });
+    void queryClient.invalidateQueries({ queryKey: ["shipments"] });
+    void queryClient.invalidateQueries({ queryKey: ["verify-preview", shipmentId] });
     void queryClient.invalidateQueries({ queryKey: ["template-preview", shipmentId] });
     void queryClient.invalidateQueries({ queryKey: ["consistency", shipmentId] });
-    navigate(`/shipments/${shipmentId}/review`, { replace: true });
-  }, [job?.status, shipmentId, navigate, queryClient]);
+    if (!job.error) navigate(`/shipments/${shipmentId}/review`, { replace: true });
+  }, [job?.status, job?.error, shipmentId, navigate, queryClient]);
 
   async function handleRestart() {
     setRestarted(true);
+    setRestartError(null);
     try {
-      const created = await api.process(shipmentId, undefined, true);
-      await queryClient.invalidateQueries({ queryKey: ["progress", shipmentId] });
+      const retryIds = documents.filter((doc) => doc.status === "FAILED" ||
+        (failed && (doc.status === "PROCESSING" || doc.status === "UPLOADED"))).map((doc) => doc.id);
+      const created = await api.process(shipmentId, retryIds.length ? retryIds : undefined, false);
       navigatedRef.current = false;
-      setRestarted(false);
+      await queryClient.invalidateQueries({ queryKey: ["progress", shipmentId] });
       return created;
-    } catch {
-      setRestarted(false);
+    } catch (error) {
+      setRestartError(error instanceof Error ? error.message : "Không thể chạy lại. Vui lòng thử lại.");
       return null;
+    } finally {
+      setRestarted(false);
     }
   }
 
@@ -233,40 +241,33 @@ export default function ProcessingPage() {
 
   const header = (
     <PageHeader
-      eyebrow="Đang xử lý"
+      eyebrow={hasErrors ? "Kết quả xử lý" : "Đang xử lý"}
       title={shipmentQuery.data?.code ?? `Lô #${shipmentId}`}
-      subtitle="Hệ thống xử lý song song các chứng từ: đọc tệp, phân loại và trích xuất. Bạn sẽ được đưa sang trang xem lại khi hoàn tất."
+      subtitle={hasErrors ? "Xem trạng thái và lỗi của từng chứng từ." :
+        "Hệ thống đọc tệp, phân loại và trích xuất. Bạn sẽ được đưa sang trang xem lại khi hoàn tất."}
       actions={job ? <StatusBadge status={job.status} /> : null}
     />
   );
-
-  if (failed) {
-    return (
-      <Section tone="light">
-        <Container width="content">
-          {header}
-          <Callout tone="critical" title="Xử lý chứng từ thất bại">
-            <p className="mb-4">{job?.error ?? "Worker không hoàn tất được lô hàng này."}</p>
-            <div className="flex flex-wrap gap-3">
-              <Button variant="primary" onClick={() => void handleRestart()} disabled={restarted}>
-                {restarted ? "Đang thử lại…" : "Thử lại"}
-              </Button>
-              <ButtonLink to={`/shipments/${shipmentId}/upload`} variant="secondary">
-                Xem chứng từ
-              </ButtonLink>
-            </div>
-          </Callout>
-        </Container>
-      </Section>
-    );
-  }
 
   return (
     <Section tone="light">
       <Container width="content">
         {header}
 
-        <section className={`${CARD} mb-6 p-6`} role="status" aria-live="polite">
+        {hasErrors ? (
+          <div className="mb-6">
+            <Callout tone="critical" title="Có chứng từ hoặc bước xử lý chưa hoàn tất">
+              <p className="mb-4">{job?.error ?? "Worker chưa hoàn tất lô hàng này."}</p>
+              {restartError ? <p className="mb-3" role="alert">{restartError}</p> : null}
+              <div className="flex flex-wrap gap-3">
+                <Button variant="primary" onClick={() => void handleRestart()} disabled={restarted}>
+                  {restarted ? "Đang thử lại…" : "Thử lại phần chưa xử lý"}
+                </Button>
+                <ButtonLink to={`/shipments/${shipmentId}/review`} variant="secondary">Xem kết quả hiện có</ButtonLink>
+              </div>
+            </Callout>
+          </div>
+        ) : <section className={`${CARD} mb-6 p-6`} role="status" aria-live="polite">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="type-tagline text-ink">
               {isRunning
@@ -306,7 +307,7 @@ export default function ProcessingPage() {
               <Stepper steps={stageSteps} current={currentStageIndex} />
             ) : null}
           </div>
-        </section>
+        </section>}
 
         <h2 className="type-lead mb-4 text-ink">Chứng từ trong lô</h2>
         {shipmentQuery.isPending ? (

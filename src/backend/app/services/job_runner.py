@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Awaitable, Callable
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import record_audit
+from ..config import parallel_limit, DEFAULT_PARALLEL_DOCUMENTS
 from ..db import session_scope
 from ..models import Document, ExtractedField, Job, JobDocumentStage, Shipment
 from .llm import LLMClient
@@ -26,23 +26,6 @@ StageCallback = Callable[[int, str], Awaitable[None]]
 DOCUMENT_STAGES = ("PARSING", "CLASSIFYING", "EXTRACTING", "PERSISTING")
 FINAL_STAGE = "FINALIZING"
 
-# Documents of one job run concurrently. The LLM calls are network-bound, so the wall
-# clock is close to the slowest file instead of the sum of all files.
-DEFAULT_PARALLEL_DOCUMENTS = 4
-# Hard ceiling: each in-flight file also holds a worker thread while its file is parsed.
-MAX_PARALLEL_LIMIT = 8
-
-
-def parallel_limit() -> int:
-    """Concurrency cap, overridable with MAX_PARALLEL_DOCUMENTS (1 = sequential mode)."""
-    try:
-        wanted = int(os.environ.get("MAX_PARALLEL_DOCUMENTS") or DEFAULT_PARALLEL_DOCUMENTS)
-    except ValueError:
-        log.warning("MAX_PARALLEL_DOCUMENTS is not a number; using %s", DEFAULT_PARALLEL_DOCUMENTS)
-        return DEFAULT_PARALLEL_DOCUMENTS
-    if wanted > MAX_PARALLEL_LIMIT:
-        log.warning("MAX_PARALLEL_DOCUMENTS=%s clamped to %s", wanted, MAX_PARALLEL_LIMIT)
-    return min(MAX_PARALLEL_LIMIT, max(1, wanted))
 
 
 # A transient SQLite write error on the progress tables is retried on this cadence;
@@ -92,14 +75,13 @@ async def _set_document_stage(
                         JobDocumentStage.document_id == document_id,
                     )
                 )
-                done = (
-                    await session.execute(
-                        select(func.count()).select_from(JobDocumentStage).where(JobDocumentStage.job_id == job_id)
+                await session.execute(
+                    update(Job).where(Job.id == job_id, Job.attempts == job.attempts).values(
+                        document_done=case((Job.document_done < Job.document_total, Job.document_done + 1),
+                                           else_=Job.document_total),
+                        current_stage=FINAL_STAGE, current_document_id=None,
                     )
-                ).scalar_one()
-                job.document_done = max(0, min(job.document_total, job.document_total - done))
-                job.current_stage = FINAL_STAGE
-                job.current_document_id = None
+                )
                 return
             await session.execute(
                 sqlite_insert(JobDocumentStage)
@@ -154,8 +136,8 @@ async def refresh_shipment_status(session: AsyncSession, shipment_id: int) -> No
 async def run_process_job(job_id: int, llm: LLMClient) -> bool:
     """Background task body. Idempotent: documents already EXTRACTED are skipped.
 
-    Returns False when any document failed. The worker owns `attempts` and the terminal
-    job status; this function only records the error so retries stay consistent.
+    Returns False for unexpected processing errors so the worker can retry the job.
+    Recorded document failures can be retried individually.
     """
     async with session_scope() as session:
         job = await session.get(Job, job_id)
@@ -209,16 +191,28 @@ async def run_process_job(job_id: int, llm: LLMClient) -> bool:
     async with session_scope() as session:
         shipment_id = payload.get("shipment_id")
         resolution_error: str | None = None
+        failed_docs = (await session.scalars(select(Document).where(
+            Document.id.in_(doc_ids), Document.status == "FAILED",
+        ).order_by(Document.id))).all()
+        failed_doc_ids = [doc.id for doc in failed_docs]
+        doc_error = None
+        if failed_docs:
+            detail = next((doc.error for doc in failed_docs if doc.error), "")
+            doc_error = f"{len(failed_docs)}/{len(doc_ids)} chứng từ xử lý thất bại. {detail}".strip()
         if shipment_id:
-            await pipeline.upsert_parties_and_transactions(session, shipment_id)
+            has_extracted = await session.scalar(select(Document.id).where(
+                Document.shipment_id == shipment_id, Document.status == "EXTRACTED",
+            ).limit(1))
+            can_finalize = has_extracted is not None or not (failures or failed_doc_ids)
             try:
-                from .resolution import resolve_shipment
+                if can_finalize:
+                    from .resolution import resolve_shipment
 
-                report = await resolve_shipment(session, shipment_id, "tokhai_import_v1", llm)
-                if report.stale:
-                    # Sources changed mid-resolve: nothing was written, but reporting
-                    # plain DONE would hide that the shipment has no resolved values.
-                    resolution_error = f"RESOLUTION_STALE: {report.message}"
+                    await pipeline.upsert_parties_and_transactions(session, shipment_id)
+                    report = await resolve_shipment(session, shipment_id, "tokhai_import_v1", llm)
+                    if report.stale:
+                        # Sources changed mid-resolve. Preserve the existing data and surface the error.
+                        resolution_error = f"RESOLUTION_STALE: {report.message}"
             except Exception as exc:
                 # Resolution is a separate, retryable stage: a failure here must not
                 # erase the extraction that already succeeded, and must not be reported
@@ -233,16 +227,18 @@ async def run_process_job(job_id: int, llm: LLMClient) -> bool:
             try:
                 # Cross-document check only warns. Its failure is logged and stored on
                 # its own run row, never added to job.error or allowed to fail the job.
-                from . import consistency
+                if can_finalize:
+                    from . import consistency
 
-                await consistency.run_consistency_check(session, llm, shipment_id)
+                    await consistency.run_consistency_check(session, llm, shipment_id)
             except Exception:
                 log.exception("consistency check failed for shipment %s", shipment_id)
                 await session.rollback()
             await refresh_shipment_status(session, shipment_id)
         job = await session.get(Job, job_id)
         if job is not None:
-            errors = [message for message in (["; ".join(failures)] if failures else []) + ([resolution_error] if resolution_error else []) if message]
+            errors = [message for message in ("; ".join(failures), doc_error, resolution_error) if message]
             job.error = "; ".join(errors) if errors else None
-            record_audit(session, "job", job_id, "FAILED" if failures else "DONE", payload={"failures": failures})
+            record_audit(session, "job", job_id, "FAILED" if failures else "DONE",
+                         payload={"failures": failures, "failed_document_ids": failed_doc_ids})
     return not failures

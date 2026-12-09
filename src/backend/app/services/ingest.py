@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 
 import pymupdf as fitz
@@ -47,7 +48,7 @@ def _read_pdf(path: Path) -> tuple[int, bool, list[str]]:
     has_text = False
     try:
         for i in range(page_count):
-            txt = doc[i].get_text("text") or ""
+            txt = doc[i].get_text("text", sort=True) or ""
             pages.append(txt)
             if len(txt.strip()) > 30:
                 has_text = True
@@ -66,9 +67,15 @@ def render_pdf_page_png(path: Path, page_index: int, dpi: int = 150, max_bytes: 
         if page_index < 0 or page_index >= doc.page_count:
             raise IngestError(f"Trang {page_index} ngoài phạm vi")
         page = doc[page_index]
-        for attempt_dpi in (dpi, 110, 90, 72):
+        for attempt_dpi in dict.fromkeys(d for d in (dpi, 110, 90, 72) if d <= dpi):
             png = page.get_pixmap(dpi=attempt_dpi).tobytes("png")
-            if len(png) <= max_bytes or attempt_dpi == 72:
+            if len(png) <= max_bytes:
+                return png
+        # Scanned pages can exceed the byte budget even at 72 dpi in RGB.
+        # Try grayscale before reducing resolution further so small print stays legible.
+        for attempt_dpi in sorted({min(dpi, d) for d in (110, 90, 72, 60, 48, 36)}, reverse=True):
+            png = page.get_pixmap(dpi=attempt_dpi, colorspace=fitz.csGRAY).tobytes("png")
+            if len(png) <= max_bytes:
                 return png
         return png
     finally:
@@ -110,20 +117,32 @@ def _read_xls(path: Path) -> dict:
     return {"sheets": sheets}
 
 
-def _read_xlsx(path: Path) -> dict:
+def _read_xlsx(path: Path, *, preserve_zero_padding: bool = False) -> dict:
     try:
         wb = load_workbook(str(path), data_only=True)
     except Exception as exc:
         raise IngestError(f"Không đọc được XLSX: {exc}") from exc
+    def displayed_value(cell):
+        value = cell.value
+        if type(value) is int and 0 <= value and re.fullmatch(r"0{2,}", cell.number_format or ""):
+            return str(value).zfill(len(cell.number_format))
+        return value
+
     sheets = []
-    for ws in wb.worksheets:
-        rows = [list(r) for r in ws.iter_rows(values_only=True)]
-        merges = [str(rng) for rng in ws.merged_cells.ranges]
-        sheets.append({"name": ws.title, "rows": rows, "merges": merges})
+    try:
+        for ws in wb.worksheets:
+            if preserve_zero_padding:
+                rows = [[displayed_value(cell) for cell in row] for row in ws.iter_rows()]
+            else:
+                rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            merges = [str(rng) for rng in ws.merged_cells.ranges]
+            sheets.append({"name": ws.title, "rows": rows, "merges": merges})
+    finally:
+        wb.close()
     return {"sheets": sheets}
 
 
-def parse_document(path: Path) -> dict:
+def parse_document(path: Path, *, preserve_zero_padding: bool = False) -> dict:
     ext = path.suffix.lower()
     if ext in PDF_EXT:
         page_count, has_text, pages = _read_pdf(path)
@@ -132,7 +151,7 @@ def parse_document(path: Path) -> dict:
         grid = _read_xls(path)
         return {"ext": ext, "page_count": 1, "has_text_layer": True, "pages": [], "grid": grid}
     if ext in {".xlsx", ".xlsm"}:
-        grid = _read_xlsx(path)
+        grid = _read_xlsx(path, preserve_zero_padding=preserve_zero_padding)
         return {"ext": ext, "page_count": 1, "has_text_layer": True, "pages": [], "grid": grid}
     if ext in IMAGE_EXT:
         try:
@@ -152,12 +171,28 @@ def normalize_doc_type(value: str | None) -> str:
         "INVOICE": "COMMERCIAL_INVOICE",
         "PACKING_SPEC": "PACKING_LIST",
         "PACKING_SPECIFICATION": "PACKING_LIST",
+        "TALLY_SHEET": "PACKING_LIST",
         "BILL_OF_LADING": "TRANSPORT_DOCUMENT",
+        "SEA_WAYBILL": "TRANSPORT_DOCUMENT",
+        "AIRWAY_BILL": "AIR_WAYBILL",
+        "AIR_WAY_BILL": "AIR_WAYBILL",
+        "AWB": "AIR_WAYBILL",
+        "D/O": "DELIVERY_ORDER",
+        "IMPORT_PERMIT": "IMPORT_LICENSE",
+        "CERTIFICATE_OF_QUALITY": "QUALITY_CERTIFICATE",
+        "CERTIFICATE_OF_FUMIGATION": "FUMIGATION_CERTIFICATE",
+        "MSDS": "SAFETY_DATA_SHEET",
+        "SDS": "SAFETY_DATA_SHEET",
+        "L/C": "LETTER_OF_CREDIT",
+        "LC": "LETTER_OF_CREDIT",
+        "BANK_TRANSFER": "PAYMENT_PROOF",
+        "PAYMENT_ORDER": "PAYMENT_PROOF",
         "WAYBILL": "TRANSPORT_DOCUMENT",
         "B_L": "TRANSPORT_DOCUMENT",
         "PURCHASE_ORDER": "SALES_CONTRACT_PO",
         "PO": "SALES_CONTRACT_PO",
         "CONTRACT": "SALES_CONTRACT_PO",
+        "SALES_CONTRACT": "SALES_CONTRACT_PO",
         "CO": "CERTIFICATE_OF_ORIGIN",
         "FORM_E": "CERTIFICATE_OF_ORIGIN",
         "PHYTO": "PHYTOSANITARY_CERTIFICATE",

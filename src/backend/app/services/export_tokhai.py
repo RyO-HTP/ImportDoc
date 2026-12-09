@@ -31,6 +31,7 @@ from .export_excel import (
     _demote_to_draft,
     _same_value,
     _write_cell,
+    add_consistency_sheet,
     load_mapping,
 )
 from .fields import ALL_FIELD_SPECS, is_critical
@@ -241,6 +242,7 @@ def write_tokhai_export(
     requested_mode: str | None = None,
     mode_label: str | None = None,
     required_keys: list[str] | None = None,
+    consistency: dict | None = None,
 ) -> TokhaiOutcome:
     if required_keys is not None:
         payload.required_keys = list(required_keys)
@@ -483,6 +485,7 @@ def write_tokhai_export(
     while out_path.exists():
         out_path = out_dir / f"{base}_{seq}.xlsx"
         seq += 1
+    add_consistency_sheet(wb, consistency)
     wb.save(out_path)
 
     problems = verify_tokhai_round_trip(out_path, mapping, payload)

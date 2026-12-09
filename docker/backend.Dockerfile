@@ -24,6 +24,10 @@ WORKDIR /app
 COPY src/backend/pyproject.toml /app/src/backend/pyproject.toml
 RUN pip install --upgrade pip && pip install /app/src/backend
 
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \
+ && rm -rf /var/lib/apt/lists/*
+
 # Application code. Templates and their mappings ship inside the package.
 COPY src/backend/app /app/src/backend/app
 COPY src/backend/scripts /app/src/backend/scripts

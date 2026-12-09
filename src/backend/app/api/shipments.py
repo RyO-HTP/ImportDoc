@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import record_audit
 from ..deps import get_session
-from ..models import Document, ExtractedField, Shipment
+from ..models import AuditEvent, Document, ExtractedField, Shipment
 
 router = APIRouter(tags=["shipments"])
 
@@ -60,13 +60,42 @@ async def _open_critical_count(session: AsyncSession, shipment_id: int) -> int:
     ).scalar_one()
 
 
+async def _duplicate_documents(session: AsyncSession, docs: list[Document]) -> dict:
+    by_id = {str(doc.id): doc for doc in docs}
+    uploads = {}
+    version_actions = {}
+    if by_id:
+        events = await session.scalars(select(AuditEvent).where(
+            AuditEvent.entity == "document", AuditEvent.entity_id.in_(list(by_id)),
+            AuditEvent.action.in_(["DUPLICATE_UPLOAD_IGNORED", "POTENTIAL_DUPLICATE", "DUPLICATE_RESOLVED"]),
+        ).order_by(AuditEvent.id.desc()))
+        for event in events:
+            doc = by_id[event.entity_id]
+            # A deleted SQLite row's ID can be reused for a later upload.
+            if event.created_at < doc.created_at:
+                continue
+            if event.action == "DUPLICATE_UPLOAD_IGNORED":
+                filename = (event.payload or {}).get("filename") or doc.filename
+                uploads.setdefault((doc.id, filename), {
+                    "document_id": doc.id, "filename": filename, "existing_filename": doc.filename,
+                })
+            else:
+                version_actions.setdefault(doc.id, event.action)
+    versions = [
+        {"document_id": doc.id, "filename": doc.filename, "existing_filename": by_id[str(doc.duplicate_of_id)].filename}
+        for doc in docs if doc.status == "IS_DUPLICATE_OF" and str(doc.duplicate_of_id) in by_id
+        and version_actions.get(doc.id) != "DUPLICATE_RESOLVED"
+    ]
+    return {"ignored_uploads": list(uploads.values()), "possible_versions": versions}
+
+
 @router.get("/shipments")
 async def list_shipments(
     q: str | None = None,
     status: str | None = None,
     session: AsyncSession = Depends(get_session),
 ):
-    stmt = select(Shipment).order_by(Shipment.created_at.desc())
+    stmt = select(Shipment).where(Shipment.status != "DELETED").order_by(Shipment.created_at.desc())
     if q:
         stmt = stmt.where(Shipment.code.ilike(f"%{q}%") | Shipment.customer_name.ilike(f"%{q}%"))
     if status:
@@ -88,6 +117,7 @@ async def get_shipment(shipment_id: int, session: AsyncSession = Depends(get_ses
     docs = (await session.execute(select(Document).where(Document.shipment_id == shipment.id))).scalars().all()
     return {
         **_summary(shipment, docs, len(docs), await _open_critical_count(session, shipment.id)),
+        "document_duplicates": await _duplicate_documents(session, docs),
         "documents": [
             {
                 "id": d.id,
@@ -106,3 +136,19 @@ async def get_shipment(shipment_id: int, session: AsyncSession = Depends(get_ses
             for d in docs
         ],
     }
+
+
+@router.delete("/shipments/{shipment_id}", status_code=204)
+async def delete_shipment(shipment_id: int, session: AsyncSession = Depends(get_session)):
+    result = await session.execute(
+        update(Shipment)
+        .where(Shipment.id == shipment_id, Shipment.status.not_in(["PROCESSING", "DELETED"]))
+        .values(status="DELETED")
+    )
+    if not result.rowcount:
+        shipment = await session.get(Shipment, shipment_id)
+        if shipment is None or shipment.status == "DELETED":
+            raise HTTPException(404, "Không tìm thấy lô hàng")
+        raise HTTPException(409, "Hãy chờ lô hàng xử lý xong rồi xóa.")
+    record_audit(session, "shipment", shipment_id, "DELETED")
+    await session.commit()

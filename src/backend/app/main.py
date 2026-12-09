@@ -118,7 +118,10 @@ def create_app(settings=None) -> FastAPI:
     @app.get("/api/v1/templates/{version}/file")
     async def template_file(version: str):
         template_path = _template_file(version)
-        return FileResponse(template_path, filename=template_path.name)
+        return FileResponse(
+            template_path, filename=template_path.name,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
 
     @app.get("/api/v1/shipments/{shipment_id}/template-preview")
     async def shipment_template_preview(

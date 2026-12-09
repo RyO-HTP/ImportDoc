@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,7 @@ vi.mock("../api/client", () => ({
   api: {
     getProgress: vi.fn(),
     getShipment: vi.fn(),
+    process: vi.fn(),
     reprocessShipment: vi.fn(),
     documentFileUrl: vi.fn((id: number) => `/api/v1/documents/${id}/file`),
   },
@@ -49,9 +50,9 @@ function shipment(): ShipmentDetail {
   } as unknown as ShipmentDetail;
 }
 
-function renderPage(job: Awaited<ReturnType<typeof api.getProgress>>) {
+function renderPage(job: Awaited<ReturnType<typeof api.getProgress>>, detail = shipment()) {
   getProgress.mockResolvedValue(job);
-  getShipment.mockResolvedValue(shipment());
+  getShipment.mockResolvedValue(detail);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchInterval: false } },
   });
@@ -125,5 +126,19 @@ describe("ProcessingPage", () => {
     });
     await vi.waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["consistency", 1] }));
     spy.mockRestore();
+  });
+
+  it("keeps gateway errors visible and retries only failed files", async () => {
+    const detail = shipment();
+    detail.documents[0].status = "EXTRACTED";
+    detail.documents[1].status = "FAILED";
+    detail.documents[1].error = "Cổng AI trả HTTP 502.";
+    detail.documents[2].status = "EXTRACTED";
+    vi.mocked(api.process).mockResolvedValue({job_id: 2, status: "PENDING"});
+    renderPage({ shipment_status: "NEEDS_REVIEW", job: { id: 1, status: "DONE", attempts: 1,
+      error: "1/3 chứng từ xử lý thất bại. Cổng AI trả HTTP 502.", progress: progress({ document_stages: {}, document_done: 3 }) } }, detail);
+    await screen.findByText("Cổng AI trả HTTP 502.");
+    fireEvent.click(screen.getByRole("button", { name: "Thử lại phần chưa xử lý" }));
+    await vi.waitFor(() => expect(api.process).toHaveBeenCalledWith(1, [12], false));
   });
 });

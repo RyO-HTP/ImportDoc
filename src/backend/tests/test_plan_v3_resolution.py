@@ -198,6 +198,35 @@ async def test_conflicting_vessel_is_ambiguous_not_last_write_wins(session):
     assert evidence.review_status == "NEEDS_REVIEW"
 
 
+async def test_resolves_importer_aliases_and_uses_waybill_tax_code_only_for_same_party(session):
+    shipment = Shipment(code="IMPORTER-ALIASES", status="PROCESSING")
+    session.add(shipment)
+    await session.flush()
+    contract = _doc(session, shipment.id, "contract.pdf", "SALES_CONTRACT_PO")
+    notice = _doc(session, shipment.id, "notice.pdf", "ARRIVAL_NOTICE")
+    bill = _doc(session, shipment.id, "bill.pdf", "TRANSPORT_DOCUMENT")
+    other = _doc(session, shipment.id, "other.pdf", "DELIVERY_ORDER")
+    await session.flush()
+    _field(session, contract, "party.buyer", "EXAMPLE (VIETNAM) CO., LTD")
+    _field(session, contract, "party.buyer.address", "Land Plot No. 370, Sheet Map Number 18, Quarter 1, Binh Co Ward, Ho Chi Minh City, Viet Nam")
+    _field(session, notice, "party.consignee", "CÔNG TY TNHH EXAMPLE (VIỆT NAM)")
+    _field(session, notice, "party.consignee.address", "Thửa đất số 370, tờ bản đồ số 18, Khu phố 1, P. Bình Cơ, TP. Hồ Chí Minh, Việt Nam")
+    _field(session, bill, "party.consignee", "EXAMPLE (VIETNAM) COMPANY LIMITED")
+    _field(session, bill, "party.consignee.tax_code", "0371234567")
+    _field(session, notice, "party.consignee", "ANOTHER TRADER CO., LTD", page=2)
+    _field(session, notice, "party.consignee.tax_code", "0379999999", page=2)
+    _field(session, other, "party.consignee", "ANOTHER TRADER CO., LTD")
+    _field(session, other, "party.consignee.tax_code", "0377654321")
+    await session.flush()
+
+    report = await resolve_shipment(session, shipment.id, "tokhai_import_v1", None)
+
+    assert _plan(report, "declaration.importer_name")["state"] == "RESOLVED"
+    assert _plan(report, "declaration.importer_name")["value"] == "EXAMPLE (VIETNAM) CO., LTD"
+    assert _plan(report, "declaration.importer_address")["state"] == "RESOLVED"
+    assert _plan(report, "declaration.importer_tax_code")["value"] == "0371234567"
+
+
 async def test_two_invoice_container_rows_become_two_goods_lines(session):
     """The grouping policy decides row cardinality; it is not inferred from totals."""
     shipment, _ = await _taeda_shipment(session)

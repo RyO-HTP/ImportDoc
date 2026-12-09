@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -7,12 +10,40 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit import record_audit
 from ..deps import get_session
-from ..models import Document, ExtractedField, FieldValueHistory, LineItem, Party, DocumentParty, Shipment
+from ..models import Document, DocumentSection, ExtractedField, FieldValueHistory, LineItem, Party, DocumentParty, Shipment
 from ..services.fields import ALL_FIELD_SPECS
+from ..services.commercial_table import commercial_table_headings
+from ..services.excel_reader import unique_cell_ref, workbook_cells
 from ..services.job_runner import refresh_shipment_status
-from ..services.normalize import normalize_currency, normalize_date, normalize_unit, parse_decimal, number_to_str
+from ..services.labeled_hs import HS_FIELDS, HS_TYPES, hs_digits, read_labeled_hs
+from ..services.party_fields import party_address_evidence
+from ..services.section_details import describe_sections, section_for_field
+from ..services.source_layout import page_words
+from ..services.normalize import normalize_country, normalize_currency, normalize_date, normalize_unit, parse_trade_decimal, number_to_str
 
 router = APIRouter(tags=["review"])
+
+
+def _table_headings(path: str, pages: set[int]) -> list[dict]:
+    result = []
+    pdf = Path(path)
+    for page in sorted(pages):
+        headings = commercial_table_headings(page_words(pdf, page - 1, allow_ocr=False))
+        if not headings:
+            headings = commercial_table_headings(page_words(pdf, page - 1))
+        result.extend({"page": page, "title": title, "bbox": box} for title, box in headings)
+    return result
+
+
+def _printed_hs_codes(path: str, pages: set[int], ocr_pages: set[int]) -> list[dict]:
+    result = []
+    pdf = Path(path)
+    for page in sorted(pages):
+        codes = read_labeled_hs(page_words(pdf, page - 1, allow_ocr=False))
+        if not codes and page in ocr_pages:
+            codes = read_labeled_hs(page_words(pdf, page - 1))
+        result.extend({"value": code.text, "page": page, "bbox": list(code.box)} for code in codes)
+    return result
 
 
 class FieldPatch(BaseModel):
@@ -31,13 +62,13 @@ def _recompute_normalized(field_key: str, value: str | None, existing_unit: str 
         return normalize_currency(value) or value, None
     if spec.kind == "unit":
         return normalize_unit(value) or value, None
-    if spec.kind == "decimal":
-        num = parse_decimal(value)
-        unit = "kg" if field_key.endswith("_kg") else ("m³" if field_key.endswith("_cbm") else existing_unit)
-        return (number_to_str(num) if num is not None else value), unit
-    if spec.kind == "int":
-        num = parse_decimal(value)
-        return (str(int(num)) if num is not None else value), None
+    if spec.kind == "country" or field_key.endswith("country_code"):
+        return normalize_country(value), None
+    if spec.kind in {"decimal", "int"}:
+        num = parse_trade_decimal(value)
+        if num is not None and spec.kind == "int" and num != num.to_integral_value():
+            num = None
+        return number_to_str(num), existing_unit
     return value, None
 
 
@@ -51,7 +82,7 @@ def serialize_field(f: ExtractedField) -> dict:
         "label_vi": spec.label_vi if spec else f.field_key,
         "raw_value": f.raw_value,
         "normalized_value": f.normalized_value,
-        "unit": f.unit,
+        "unit": None if f.field_key in {"transport.gross_weight_kg", "transport.net_weight_kg", "transport.volume_cbm"} else f.unit,
         "page": f.page,
         "bbox": f.bbox,
         "cell_ref": f.cell_ref,
@@ -60,6 +91,9 @@ def serialize_field(f: ExtractedField) -> dict:
         "grounding_verified": f.grounding_verified,
         "review_status": f.review_status,
         "critical": f.critical,
+        "section_id": f.section_id,
+        "section_type": f.section_type,
+        "source_row_index": f.source_row_index,
     }
 
 
@@ -71,6 +105,10 @@ async def get_extractions(shipment_id: int, session: AsyncSession = Depends(get_
     docs = (await session.execute(select(Document).where(Document.shipment_id == shipment_id))).scalars().all()
     out = []
     for doc in docs:
+        sections = (await session.execute(
+            select(DocumentSection).where(DocumentSection.document_id == doc.id).order_by(DocumentSection.page_start)
+        )).scalars().all()
+        descriptions, pages = await asyncio.to_thread(describe_sections, sections, doc.storage_path)
         fields = (
             await session.execute(
                 select(ExtractedField)
@@ -79,6 +117,47 @@ async def get_extractions(shipment_id: int, session: AsyncSession = Depends(get_
             )
         ).scalars().all()
         items = (await session.execute(select(LineItem).where(LineItem.document_id == doc.id).order_by(LineItem.seq))).scalars().all()
+        contract_sections = {section.id for section in sections if section.section_type == "SALES_CONTRACT_PO"}
+        contract_pages = {field.page for field in fields if field.page and field.line_item_id is not None
+                          and (field.section_id in contract_sections or field.section_type == "SALES_CONTRACT_PO"
+                               or (not sections and doc.doc_type == "SALES_CONTRACT_PO"))}
+        tables = await asyncio.to_thread(_table_headings, doc.storage_path, contract_pages) if contract_pages else []
+        is_notice = doc.doc_type == "ARRIVAL_NOTICE" or any(section.section_type == "ARRIVAL_NOTICE" for section in sections)
+        boxes, redundant = await asyncio.to_thread(party_address_evidence, doc.storage_path, fields,
+                                                    locate_parties=is_notice and doc.status == "EXTRACTED")
+        fields = [field for field in fields if id(field) not in redundant]
+        payloads = {f.id: serialize_field(f) for f in fields}
+        for field in fields:
+            if id(field) in boxes:
+                payloads[field.id]["bbox"] = boxes[id(field)]
+        if sections:
+            for f in fields:
+                section = section_for_field(sections, f)
+                payloads[f.id]["section_id"] = section.id if section is not None else None
+        printed_hs = []
+        if doc.status == "EXTRACTED" and doc.file_ext.lower() == ".pdf":
+            hs_pages = {page for section in sections if section.section_type in HS_TYPES
+                        for page in range(section.page_start + 1, section.page_end + 2)}
+            if not sections and doc.doc_type in HS_TYPES:
+                hs_pages = set(range(1, (doc.page_count or 0) + 1))
+            hs_fields = [f for f in fields if f.field_key in HS_FIELDS and hs_digits(f.raw_value) is not None and f.page]
+            ocr_pages = {f.page for f in hs_fields}
+            printed_hs = await asyncio.to_thread(_printed_hs_codes, doc.storage_path, hs_pages | ocr_pages, ocr_pages)
+            for field in hs_fields:
+                if payloads[field.id]["bbox"] or field.review_status == "EDITED":
+                    continue
+                anchors = [code["bbox"] for code in printed_hs
+                           if code["page"] == field.page and hs_digits(code["value"]) == hs_digits(field.raw_value)]
+                if len(anchors) == 1:
+                    payloads[field.id]["bbox"] = anchors[0]
+        unlocated = [f for f in fields if f.provenance_type == "CELL" and f.raw_value and not f.cell_ref]
+        if unlocated:
+            locations = await asyncio.to_thread(workbook_cells, doc.storage_path)
+            for f in unlocated:
+                spec = ALL_FIELD_SPECS.get(f.field_key)
+                if ref := unique_cell_ref(locations, f.raw_value, spec.label_vi if spec else None):
+                    payloads[f.id]["cell_ref"] = ref
+                    payloads[f.id]["grounding_verified"] = True
         out.append(
             {
                 "document": {
@@ -91,9 +170,14 @@ async def get_extractions(shipment_id: int, session: AsyncSession = Depends(get_
                     "has_text_layer": doc.has_text_layer,
                     "duplicate_of_id": doc.duplicate_of_id,
                     "version_note": doc.version_note,
+                    "same_lot_confirmed": bool(doc.same_lot_confirmed),
                     "error": doc.error,
+                    "pages": pages,
                 },
-                "fields": [serialize_field(f) for f in fields if f.line_item_id is None],
+                "sections": descriptions,
+                "table_headings": tables,
+                "printed_hs_codes": printed_hs,
+                "fields": [payloads[f.id] for f in fields if f.line_item_id is None],
                 "line_items": [
                     {
                         "id": item.id,
@@ -105,7 +189,7 @@ async def get_extractions(shipment_id: int, session: AsyncSession = Depends(get_
                         "unit": item.unit,
                         "unit_price": str(item.unit_price) if item.unit_price is not None else None,
                         "amount": str(item.amount) if item.amount is not None else None,
-                        "fields": [serialize_field(f) for f in fields if f.line_item_id == item.id],
+                        "fields": [payloads[f.id] for f in fields if f.line_item_id == item.id],
                     }
                     for item in items
                 ],
@@ -130,11 +214,12 @@ async def patch_field(
 
     old_value = field.normalized_value
     normalized, unit = _recompute_normalized(field.field_key, body.value, field.unit)
-    field.raw_value = body.value
+    if body.value is not None and normalized is None:
+        raise HTTPException(422, "Giá trị chưa xác định. Hãy nhập mã ISO hoặc số với dấu thập phân rõ ràng.")
     field.normalized_value = normalized
     field.unit = unit
-    field.review_status = "CONFIRMED" if body.value == old_value else "EDITED"
-    field.grounding_verified = False if body.value != old_value else field.grounding_verified
+    field.review_status = "CONFIRMED" if normalized == old_value else "EDITED"
+    field.grounding_verified = field.grounding_verified and normalized == old_value
 
     session.add(
         FieldValueHistory(

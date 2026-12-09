@@ -5,11 +5,13 @@ import base64
 import json
 import logging
 import re
+from time import monotonic
 from typing import Any
 
-from openai import AsyncOpenAI
+import pymupdf
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 
-from ..config import LLMSettings
+from ..config import LLMSettings, parallel_limit
 
 log = logging.getLogger("importdoc.llm")
 
@@ -25,7 +27,12 @@ SYSTEM_GUARD = (
 DEFAULT_OUTPUT_TOKENS = 64000
 MIN_OUTPUT_TOKENS = 8000
 REQUEST_TIMEOUT_SECONDS = 300.0
+CLASSIFICATION_TIMEOUT_SECONDS = 45.0
+CLASSIFICATION_OUTPUT_TOKENS = 4096
+GATEWAY_COOLDOWN_SECONDS = 90.0
 REASONING_OVERHEAD_TOKENS = 6000
+AGRILINKS_SCAN_MODEL = "bioturing/deepseek-v4.1-flash"
+LARGE_SCAN_BYTES = 500_000
 
 
 def budget_for(field_count: int, has_line_items: bool) -> int:
@@ -39,12 +46,20 @@ class LLMError(Exception):
     pass
 
 
-class LLMTimeout(LLMError):
+class LLMUnavailable(LLMError):
+    """Gateway transport, authentication or availability failure."""
+
+
+class LLMTimeout(LLMUnavailable):
     """The provider did not answer inside the client-side budget."""
 
 
 class LLMTruncated(LLMError):
     """The model hit the output budget before emitting the JSON answer."""
+
+
+class LLMInvalidJSON(LLMError):
+    """The model responded, but its answer is not a JSON object."""
 
 
 def _json_from_text(text: str) -> dict[str, Any]:
@@ -53,15 +68,19 @@ def _json_from_text(text: str) -> dict[str, Any]:
         text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
     try:
-        return json.loads(text)
+        result = json.loads(text)
     except json.JSONDecodeError:
         start, end = text.find("{"), text.rfind("}")
         if start != -1 and end > start:
             try:
-                return json.loads(text[start : end + 1])
+                result = json.loads(text[start : end + 1])
             except json.JSONDecodeError as exc:
-                raise LLMError(f"Không parse được JSON: {exc}") from exc
-        raise LLMError("Model không trả về JSON")
+                raise LLMInvalidJSON(f"Không đọc được JSON từ AI: {exc.msg} (vị trí {exc.pos})") from exc
+        else:
+            raise LLMInvalidJSON("AI không trả về đối tượng JSON đầy đủ.")
+    if not isinstance(result, dict):
+        raise LLMInvalidJSON("AI phải trả về một đối tượng JSON.")
+    return result
 
 
 REASONING_MODELS: set[str] = set()
@@ -73,9 +92,17 @@ class LLMClient:
             api_key=settings.api_key,
             base_url=settings.base_url,
             timeout=REQUEST_TIMEOUT_SECONDS,
-            max_retries=1,
+            max_retries=0,
         )
         self.capability = capability or "json_prompt"
+        self._gateway_blocked_until = 0.0
+        self._request_slots = asyncio.Semaphore(parallel_limit())
+        self._gateway_error: str | None = None
+
+    def _block_gateway(self, message: str) -> str:
+        self._gateway_error = message
+        self._gateway_blocked_until = monotonic() + GATEWAY_COOLDOWN_SECONDS
+        return message
 
     async def probe(self) -> dict[str, Any]:
         """Detect which structured-output strategy the gateway supports."""
@@ -125,6 +152,21 @@ class LLMClient:
             return {"type": "json_object"}
         return None
 
+    async def _stream_result(self, request: dict[str, Any]) -> tuple[str, str, str | None]:
+        content: list[str] = []
+        reasoning: list[str] = []
+        finish_reason = None
+        stream = await self.client.chat.completions.create(**request, stream=True)
+        async with stream:
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                content.append(choice.delta.content or "")
+                reasoning.append(getattr(choice.delta, "reasoning_content", None) or "")
+                finish_reason = choice.finish_reason or finish_reason
+        return "".join(content), "".join(reasoning), finish_reason
+
     async def complete_json(
         self,
         prompt: str,
@@ -134,13 +176,32 @@ class LLMClient:
         max_tokens: int | None = None,
         model_override: str | None = None,
     ) -> dict[str, Any]:
+        async with self._request_slots:
+            return await self._complete_json(prompt, schema_name, schema, image_png, max_tokens, model_override)
+
+    async def _complete_json(self, prompt, schema_name, schema, image_png, max_tokens, model_override) -> dict[str, Any]:
+        if self._gateway_error and monotonic() < self._gateway_blocked_until:
+            raise LLMUnavailable(self._gateway_error)
         model = model_override or (self.settings.vision_model if image_png else self.settings.text_model)
+        classifying = schema_name == "classification"
+        timeout = CLASSIFICATION_TIMEOUT_SECONDS if classifying else REQUEST_TIMEOUT_SECONDS
+        stream_scan = model == AGRILINKS_SCAN_MODEL and bool(image_png and len(image_png) > LARGE_SCAN_BYTES)
         content: list[dict[str, Any]] | str
         if image_png:
-            b64 = base64.b64encode(image_png).decode("ascii")
+            image = image_png
+            media_type = "image/png"
+            if stream_scan:
+                # Compact JPEGs reduce upload time and SSE lets the gateway send output
+                # before a complete scan extraction is ready.
+                pixmap = pymupdf.Pixmap(image_png)
+                if pixmap.alpha:
+                    pixmap = pymupdf.Pixmap(pixmap, 0)
+                image = pixmap.tobytes("jpeg", jpg_quality=55)
+                media_type = "image/jpeg"
+            b64 = base64.b64encode(image).decode("ascii")
             content = [
                 {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{b64}"}},
             ]
         else:
             content = prompt
@@ -151,25 +212,36 @@ class LLMClient:
                 {"role": "user", "content": content},
             ],
             "temperature": 0,
-            "max_tokens": min(max_tokens or DEFAULT_OUTPUT_TOKENS, self.settings.max_tokens),
+            "max_tokens": min(max_tokens or DEFAULT_OUTPUT_TOKENS, self.settings.max_tokens,
+                              CLASSIFICATION_OUTPUT_TOKENS if classifying else DEFAULT_OUTPUT_TOKENS),
         }
         fmt = self._response_format(schema_name, schema)
         if fmt:
             request["response_format"] = fmt
         try:
-            resp = await asyncio.wait_for(
-                self.client.chat.completions.create(**request),
-                timeout=REQUEST_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError as exc:
-            raise LLMTimeout(f"{model} không phản hồi trong {REQUEST_TIMEOUT_SECONDS:.0f}s") from exc
+            async with asyncio.timeout(timeout):
+                if stream_scan:
+                    text, reasoning, finish_reason = await self._stream_result(request)
+                else:
+                    resp = await self.client.chat.completions.create(**request)
+                    choice = resp.choices[0] if resp.choices else None
+                    message = choice.message if choice else None
+                    text = (message.content or "") if message else ""
+                    reasoning = (getattr(message, "reasoning_content", None) or "") if message else ""
+                    finish_reason = choice.finish_reason if choice else None
+        except (TimeoutError, APITimeoutError) as exc:
+            message = f"{model} chưa phản hồi sau {timeout:.0f} giây. Hãy thử lại khi cổng AI hoạt động ổn định."
+            raise LLMTimeout(self._block_gateway(message) if classifying else message) from exc
+        except APIStatusError as exc:
+            message = f"Cổng AI trả HTTP {exc.status_code} cho {model}."
+            if exc.status_code in {401, 403, 408, 429, 502, 503, 504}:
+                raise LLMUnavailable(self._block_gateway(f"{message} Hãy thử lại khi cổng AI hoạt động ổn định.")) from exc
+            raise LLMError(message) from exc
+        except APIConnectionError as exc:
+            raise LLMUnavailable(self._block_gateway("Không kết nối được với cổng AI. Hãy thử lại khi kết nối hoạt động.")) from exc
         except Exception as exc:
             raise LLMError(f"Gọi model thất bại: {exc}") from exc
-        choice = resp.choices[0] if resp.choices else None
-        message = choice.message if choice else None
-        text = (message.content if message else "") or ""
-        reasoning = getattr(message, "reasoning_content", None) or "" if message else ""
-        if choice is not None and choice.finish_reason == "length" and not text.strip():
+        if finish_reason == "length" and not text.strip():
             REASONING_MODELS.add(model)
             raise LLMTruncated(
                 f"Model {model} dùng hết {request['max_tokens']} token cho suy luận trước khi trả JSON "
@@ -177,12 +249,14 @@ class LLMClient:
             )
         try:
             return _json_from_text(text)
-        except LLMError:
+        except LLMInvalidJSON as exc:
+            if finish_reason == "length":
+                raise LLMTruncated(f"{model} đã dùng hết giới hạn đầu ra trước khi hoàn thành JSON.") from exc
             if reasoning:
                 log.warning(
                     "model %s returned no parseable JSON (finish=%s, reasoning=%s chars)",
                     model,
-                    getattr(choice, "finish_reason", None),
+                    finish_reason,
                     len(reasoning),
                 )
             raise
@@ -215,17 +289,21 @@ class LLMClient:
                     max_tokens=max_tokens,
                     model_override=model_override,
                 )
-            except (LLMTruncated, LLMTimeout):
-                raise
-            try:
-                return validator(raw)
-            except Exception as exc:
+            except LLMInvalidJSON as exc:
                 last_error = exc
-                current_prompt = (
-                    f"{prompt}\n\nLần trước JSON không hợp lệ: {exc}. "
-                    "Trả lại JSON đúng schema, giữ nguyên dữ liệu tài liệu, không thêm giá trị."
-                )
-        raise LLMError(f"JSON không vượt qua kiểm tra schema sau {max_attempts} lần: {last_error}")
+            else:
+                try:
+                    return validator(raw)
+                except Exception as exc:
+                    last_error = exc
+            current_prompt = (
+                f"{prompt}\n\nLần trước phản hồi không đọc được hoặc sai schema. Trả đúng một đối tượng JSON, "
+                "dùng dấu phẩy giữa các trường, escape dấu nháy kép bên trong chuỗi, đóng đủ ngoặc. "
+                "Bỏ các trường không có dữ liệu, giữ đủ các dòng đọc được và không thêm giá trị."
+            )
+        if isinstance(last_error, LLMInvalidJSON):
+            raise LLMInvalidJSON(f"AI trả về JSON không hợp lệ sau {max_attempts} lần thử.") from last_error
+        raise LLMError(f"JSON không vượt qua kiểm tra schema sau {max_attempts} lần: {last_error}") from last_error
 
 
 _WS = re.compile(r"\s+")
@@ -242,24 +320,48 @@ def ground_quote(quote: str | None, page_text: str) -> bool:
     return _norm(quote) in _norm(page_text)
 
 
-def locate_quote(quote: str | None, words: list[dict]) -> list[float] | None:
-    """Map a source quote onto a normalized bbox using the pdfplumber word list."""
+def ground_value(value: str | None, page_text: str) -> bool:
+    needle = _norm(value or "")
+    if not needle:
+        return False
+    head = r"(?<!\w)" if needle[0].isalnum() else ""
+    tail = r"(?!\w)" if needle[-1].isalnum() else ""
+    return bool(re.search(head + re.escape(needle) + tail, _norm(page_text)))
+
+
+class PageWordIndex:
+    def __init__(self, words: list[dict]):
+        self.words = words
+        self.tokens = [_norm(word["text"]) for word in words]
+        self.positions: dict[str, list[int]] = {}
+        for index, token in enumerate(self.tokens):
+            self.positions.setdefault(token, []).append(index)
+
+    def locate(self, quote: str | None, *, unique: bool = False) -> list[float] | None:
+        if not quote:
+            return None
+        target = _norm(quote).split(" ")
+        match = None
+        for start in self.positions.get(target[0], ()):
+            end = start + len(target)
+            if self.tokens[start:end] != target:
+                continue
+            if match is not None:
+                return None
+            match = (start, end)
+            if not unique:
+                break
+        if match is None:
+            return None
+        boxes = self.words[match[0]:match[1]]
+        return [min(b["x0"] for b in boxes), min(b["top"] for b in boxes),
+                max(b["x1"] for b in boxes), max(b["bottom"] for b in boxes)]
+
+
+def locate_quote(quote: str | None, words: list[dict], *, unique: bool = False) -> list[float] | None:
     if not quote or not words:
         return None
-    target = _norm(quote).split(" ")
-    toks = [(_norm(w["text"]), w) for w in words]
-    n = len(target)
-    for i in range(len(toks) - n + 1):
-        window = toks[i : i + n]
-        if [t[0] for t in window] == target:
-            boxes = [t[1] for t in window]
-            return [
-                min(b["x0"] for b in boxes),
-                min(b["top"] for b in boxes),
-                max(b["x1"] for b in boxes),
-                max(b["bottom"] for b in boxes),
-            ]
-    return None
+    return PageWordIndex(words).locate(quote, unique=unique)
 
 
 def normalize_bbox(bbox: list[float] | None, page_width: float, page_height: float) -> list[float] | None:

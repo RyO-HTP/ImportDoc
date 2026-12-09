@@ -108,6 +108,48 @@ async def client(tmp_path: Path, monkeypatch):
     deps_module._state.clear()
 
 
+async def test_remove_uploaded_file_checks_shipment_and_queued_job(client: AsyncClient, tmp_path):
+    import pymupdf
+
+    first = (await client.post("/api/v1/shipments", json={"code": "REMOVE-MISTAKE"})).json()["id"]
+    other = (await client.post("/api/v1/shipments", json={"code": "OTHER-SHIPMENT"})).json()["id"]
+    url = f"/api/v1/shipments/{first}/documents"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 50), "Example packing list for removal test")
+        data = pdf.tobytes()
+    file = ("packing.pdf", data, "application/pdf")
+    uploaded = await client.post(url, files={"files": file})
+    assert uploaded.status_code == 201
+    doc_id = uploaded.json()["documents"][0]["document_id"]
+    path = tmp_path / "storage" / "files" / str(first) / str(doc_id) / "original.pdf"
+    assert path.read_bytes() == data
+
+    duplicate_file = ("packing-copy.pdf", data, "application/pdf")
+    for _ in range(2):
+        duplicate = await client.post(url, files={"files": duplicate_file})
+        assert duplicate.json()["documents"][0]["status"] == "DUPLICATE"
+    shipment = (await client.get(f"/api/v1/shipments/{first}")).json()
+    assert shipment["document_count"] == 1
+    assert shipment["document_duplicates"]["ignored_uploads"] == [
+        {"document_id": doc_id, "filename": "packing-copy.pdf", "existing_filename": "packing.pdf"},
+    ]
+    assert (await client.get(f"/api/v1/shipments/{other}")).json()["document_duplicates"]["ignored_uploads"] == []
+
+    assert (await client.delete(f"/api/v1/shipments/{other}/documents/{doc_id}")).status_code == 404
+    assert (await client.delete(f"{url}/{doc_id}")).status_code == 204
+    assert not path.exists()
+    assert (await client.get(f"/api/v1/documents/{doc_id}/file")).status_code == 404
+    shipment = (await client.get(f"/api/v1/shipments/{first}")).json()
+    assert shipment["documents"] == [] and shipment["status"] == "DRAFT"
+
+    replacement = await client.post(url, files={"files": file})
+    doc = replacement.json()["documents"][0]
+    assert doc["status"] == "UPLOADED"
+    assert (await client.get(f"/api/v1/shipments/{first}")).json()["document_duplicates"]["ignored_uploads"] == []
+    assert (await client.post(f"/api/v1/shipments/{first}/process", json={})).status_code == 202
+    assert (await client.delete(f"{url}/{doc['document_id']}")).status_code == 409
+
+
 async def test_full_phase1_flow(client: AsyncClient, monkeypatch):
     sample = Path(__file__).resolve().parents[3] / "data" / "sample" / "input" / "bill.pdf"
 

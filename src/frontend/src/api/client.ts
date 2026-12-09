@@ -7,6 +7,8 @@ import type {
   GridResponse,
   JobStatus,
   PartyRow,
+  ReadinessReview,
+  SavedDeclarationComparison,
   ShipmentDetail,
   ShipmentProgress,
   ShipmentSummary,
@@ -43,6 +45,7 @@ export const api = {
     const suffix = qs.toString() ? `?${qs}` : "";
     return request<ShipmentSummary[]>(`/shipments${suffix}`);
   },
+  deleteShipment: (id: number) => request<void>(`/shipments/${id}`, { method: "DELETE" }),
   getShipment: (id: number) => request<ShipmentDetail>(`/shipments/${id}`),
   createShipment: (body: { code: string; customer_name?: string }) =>
     request<{ id: number; code: string; status: string }>("/shipments", {
@@ -57,6 +60,8 @@ export const api = {
       { method: "POST", body: form },
     );
   },
+  deleteUploadedDocument: (shipmentId: number, documentId: number) =>
+    request<void>(`/shipments/${shipmentId}/documents/${documentId}`, { method: "DELETE" }),
   process: (shipmentId: number, documentIds?: number[], force = false) =>
     request<{ job_id: number; status: string; reused?: boolean }>(`/shipments/${shipmentId}/process`, {
       method: "POST",
@@ -67,9 +72,33 @@ export const api = {
   getExtractions: (shipmentId: number) => request<ExtractionsResponse>(`/shipments/${shipmentId}/extractions`),
   verifyPreview: (shipmentId: number) =>
     request<VerifyPreviewResponse>(`/shipments/${shipmentId}/verify-preview`),
+  getDeclarationComparison: (shipmentId: number) =>
+    request<SavedDeclarationComparison | null>(`/shipments/${shipmentId}/compare-declaration`),
+  saveDeclarationComparison: (shipmentId: number, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<SavedDeclarationComparison>(`/shipments/${shipmentId}/compare-declaration`, {
+      method: "PUT",
+      body: form,
+    });
+  },
+  compareDeclaration: (shipmentId: number, uploadId: string) =>
+    request<SavedDeclarationComparison>(`/shipments/${shipmentId}/compare-declaration/${uploadId}`, { method: "POST" }),
+  deleteDeclarationComparison: (shipmentId: number, uploadId: string) =>
+    request<void>(`/shipments/${shipmentId}/compare-declaration/${uploadId}`, { method: "DELETE" }),
   getConsistency: (shipmentId: number) => request<ConsistencyReport>(`/shipments/${shipmentId}/consistency`),
   runConsistency: (shipmentId: number) =>
     request<ConsistencyReport>(`/shipments/${shipmentId}/consistency/run`, { method: "POST" }),
+  reviewReadiness: (shipmentId: number, review: ReadinessReview) =>
+    request<ConsistencyReport>(`/shipments/${shipmentId}/consistency/readiness`, {
+      method: "PUT", body: JSON.stringify(review),
+    }),
+  readinessFileUrl: (shipmentId: number) => `${BASE}/shipments/${shipmentId}/consistency/readiness.xlsx`,
+  setBundleScope: (shipmentId: number, documentId: number, sameLot: boolean) =>
+    request<ConsistencyReport>(`/shipments/${shipmentId}/consistency/bundles/${documentId}`, {
+      method: "PUT",
+      body: JSON.stringify({ same_lot: sameLot }),
+    }),
   dismissFinding: (findingId: number, note?: string) =>
     request<ConsistencyReport>(`/consistency-findings/${findingId}/dismiss`, {
       method: "POST",
