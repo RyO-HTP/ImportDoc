@@ -91,6 +91,7 @@ class LLMClient:
         self.client = AsyncOpenAI(
             api_key=settings.api_key,
             base_url=settings.base_url,
+            default_headers={"User-Agent": "ImportDoc/1.0 (document extraction API client)"},
             timeout=REQUEST_TIMEOUT_SECONDS,
             max_retries=0,
         )
@@ -234,7 +235,17 @@ class LLMClient:
             raise LLMTimeout(self._block_gateway(message) if classifying else message) from exc
         except APIStatusError as exc:
             message = f"Cổng AI trả HTTP {exc.status_code} cho {model}."
-            if exc.status_code in {401, 403, 408, 429, 502, 503, 504}:
+            if exc.status_code == 401:
+                raise LLMUnavailable(self._block_gateway(
+                    f"{message} Hãy kiểm tra khóa API có đúng với URL cổng AI đang dùng."
+                )) from exc
+            if exc.status_code == 403:
+                if isinstance(exc.body, str) and "error code: 1010" in exc.body.lower():
+                    detail = "Cloudflare chặn ứng dụng (mã 1010). Hãy liên hệ quản trị viên cổng AI."
+                else:
+                    detail = "Hãy kiểm tra quyền của khóa API và quyền truy cập cổng AI."
+                raise LLMUnavailable(self._block_gateway(f"{message} {detail}")) from exc
+            if exc.status_code in {408, 429, 502, 503, 504}:
                 raise LLMUnavailable(self._block_gateway(f"{message} Hãy thử lại khi cổng AI hoạt động ổn định.")) from exc
             raise LLMError(message) from exc
         except APIConnectionError as exc:

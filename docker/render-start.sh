@@ -9,7 +9,29 @@ if [ "${1:-}" = worker ]; then
 fi
 
 : "${BIOTURING_API_KEY:?Set BIOTURING_API_KEY in Render}"
-: "${BIOTURING_BASE_URL:?Set BIOTURING_BASE_URL in Render}"
+# Migrate the BioTuring defaults from the original Render setup to Agrilinks.
+agrilinks_url=https://llm.agrilinks.app/v1
+case "${BIOTURING_BASE_URL:-}" in
+    ""|https://hy-llm.bioturing.com/v1|https://hy-llm.bioturing.com/v1/)
+        export BIOTURING_BASE_URL="$agrilinks_url"
+        ;;
+esac
+
+if [ "${BIOTURING_BASE_URL%/}" = "$agrilinks_url" ]; then
+    agrilinks_model=bioturing/deepseek-v4.1-flash
+    case "${BIOTURING_TEXT_MODEL:-}" in
+        ""|sonya) export BIOTURING_TEXT_MODEL="$agrilinks_model" ;;
+    esac
+    case "${BIOTURING_VISION_MODEL:-}" in
+        ""|vision_sonya) export BIOTURING_VISION_MODEL="$agrilinks_model" ;;
+    esac
+    case "${BIOTURING_EXTRACT_MODEL:-}" in
+        ""|vision_sonya) export BIOTURING_EXTRACT_MODEL="$BIOTURING_VISION_MODEL" ;;
+    esac
+    printf 'ImportDoc AI gateway: Agrilinks (text=%s, vision=%s, extract=%s)\n' \
+        "$BIOTURING_TEXT_MODEL" "$BIOTURING_VISION_MODEL" "$BIOTURING_EXTRACT_MODEL"
+fi
+
 port=${PORT:-10000}
 case "$port" in
     *[!0-9]*) exit 1 ;;
