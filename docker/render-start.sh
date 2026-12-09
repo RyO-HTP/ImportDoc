@@ -27,7 +27,7 @@ sed -e 's/server backend:8012;/server 127.0.0.1:8012;/' \
     -e "s/listen \[::\]:80;/listen [::]:${port};/" \
     -e '/server_name _;/a\    auth_basic "ImportDoc demo";\n    auth_basic_user_file /etc/nginx/importdoc.htpasswd;' \
     -e '/location = \/healthz {/,/^    }/c\    location = /healthz {\n        auth_basic off;\n        proxy_pass http://backend/api/v1/health;\n    }' \
-    /tmp/importdoc-nginx.conf > /etc/nginx/conf.d/importdoc.conf
+    /etc/importdoc-nginx.conf > /etc/nginx/conf.d/importdoc.conf
 
 nginx -t
 exec supervisord -n -c /etc/importdoc-supervisor.conf

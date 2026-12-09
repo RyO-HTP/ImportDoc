@@ -23,7 +23,7 @@ COPY src/backend/pyproject.toml ./
 RUN pip install --no-cache-dir .
 COPY src/backend/app ./app
 COPY --from=frontend /build/dist /usr/share/nginx/html
-COPY docker/nginx.conf /tmp/importdoc-nginx.conf
+COPY docker/nginx.conf /etc/importdoc-nginx.conf
 COPY docker/render-supervisor.conf /etc/importdoc-supervisor.conf
 COPY docker/render-start.sh /usr/local/bin/importdoc-render
 RUN sed -i 's/\r$//' /usr/local/bin/importdoc-render \
