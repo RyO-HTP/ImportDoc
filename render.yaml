@@ -11,7 +11,5 @@ services:
         sync: false
       - key: BIOTURING_BASE_URL
         sync: false
-      - key: IMPORTDOC_DEMO_PASSWORD
-        sync: false
       - key: MAX_PARALLEL_DOCUMENTS
         value: "1"
