@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pymupdf
 
+from .ingest import raster_dpi
 from .llm import PageWordIndex
 
 
@@ -55,7 +56,7 @@ def _page_words(path: Path, mtime: int, page_index: int, allow_ocr: bool) -> tup
                            for word in page.get_text("words", sort=True))
             if not allow_ocr or (len(native) >= 30 and not page.get_images()) or not shutil.which("tesseract"):
                 return native
-            pixels = page.get_pixmap(dpi=min(265, int(310000 / max(width, height))), colorspace=pymupdf.csGRAY)
+            pixels = page.get_pixmap(dpi=raster_dpi(page, 265, 3100), colorspace=pymupdf.csGRAY)
             completed = subprocess.run(
                 ["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"],
                 input=pixels.tobytes("png"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

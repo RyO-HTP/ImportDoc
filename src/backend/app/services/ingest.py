@@ -58,6 +58,13 @@ def _read_pdf(path: Path) -> tuple[int, bool, list[str]]:
 
 
 MAX_IMAGE_BYTES = 1_500_000
+MAX_VISION_PAGE_EDGE = 2600
+
+
+def raster_dpi(page, requested_dpi: int, max_edge_pixels: int) -> int:
+    """Bound raster size before MuPDF allocates a pixmap for an oversized PDF page."""
+    longest_edge = max(page.rect.width, page.rect.height)
+    return max(1, min(requested_dpi, int(max_edge_pixels * 72 / longest_edge)))
 
 
 def render_pdf_page_png(path: Path, page_index: int, dpi: int = 150, max_bytes: int = MAX_IMAGE_BYTES) -> bytes:
@@ -67,6 +74,7 @@ def render_pdf_page_png(path: Path, page_index: int, dpi: int = 150, max_bytes: 
         if page_index < 0 or page_index >= doc.page_count:
             raise IngestError(f"Trang {page_index} ngoài phạm vi")
         page = doc[page_index]
+        dpi = raster_dpi(page, dpi, MAX_VISION_PAGE_EDGE)
         for attempt_dpi in dict.fromkeys(d for d in (dpi, 110, 90, 72) if d <= dpi):
             png = page.get_pixmap(dpi=attempt_dpi).tobytes("png")
             if len(png) <= max_bytes:
