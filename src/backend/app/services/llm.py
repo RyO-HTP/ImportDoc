@@ -26,7 +26,6 @@ SYSTEM_GUARD = (
 
 DEFAULT_OUTPUT_TOKENS = 64000
 MIN_OUTPUT_TOKENS = 8000
-CLASSIFICATION_TIMEOUT_SECONDS = 45.0
 CLASSIFICATION_OUTPUT_TOKENS = 4096
 GATEWAY_COOLDOWN_SECONDS = 90.0
 REASONING_OVERHEAD_TOKENS = 6000
@@ -186,7 +185,7 @@ class LLMClient:
         classifying = schema_name == "classification"
         timeout = self.settings.request_timeout_seconds
         if classifying:
-            timeout = min(timeout, CLASSIFICATION_TIMEOUT_SECONDS)
+            timeout = min(timeout, self.settings.classification_timeout_seconds)
         stream_scan = model == AGRILINKS_SCAN_MODEL and bool(image_png)
         content: list[dict[str, Any]] | str
         if image_png:
@@ -232,8 +231,9 @@ class LLMClient:
                     reasoning = (getattr(message, "reasoning_content", None) or "") if message else ""
                     finish_reason = choice.finish_reason if choice else None
         except (TimeoutError, APITimeoutError) as exc:
-            message = f"{model} chưa phản hồi sau {timeout:.0f} giây. Hãy thử lại khi cổng AI hoạt động ổn định."
-            raise LLMTimeout(self._block_gateway(message) if classifying else message) from exc
+            step = "Phân loại" if classifying else "Trích xuất"
+            message = f"{step}: {model} chưa phản hồi sau {timeout:g} giây. Hãy thử lại chứng từ này."
+            raise LLMTimeout(message) from exc
         except APIStatusError as exc:
             message = f"Cổng AI trả HTTP {exc.status_code} cho {model}."
             if exc.status_code == 401:
