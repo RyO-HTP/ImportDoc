@@ -26,7 +26,6 @@ SYSTEM_GUARD = (
 
 DEFAULT_OUTPUT_TOKENS = 64000
 MIN_OUTPUT_TOKENS = 8000
-REQUEST_TIMEOUT_SECONDS = 300.0
 CLASSIFICATION_TIMEOUT_SECONDS = 45.0
 CLASSIFICATION_OUTPUT_TOKENS = 4096
 GATEWAY_COOLDOWN_SECONDS = 90.0
@@ -92,7 +91,7 @@ class LLMClient:
             api_key=settings.api_key,
             base_url=settings.base_url,
             default_headers={"User-Agent": "ImportDoc/1.0 (document extraction API client)"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
+            timeout=settings.request_timeout_seconds,
             max_retries=0,
         )
         self.capability = capability or "json_prompt"
@@ -185,13 +184,15 @@ class LLMClient:
             raise LLMUnavailable(self._gateway_error)
         model = model_override or (self.settings.vision_model if image_png else self.settings.text_model)
         classifying = schema_name == "classification"
-        timeout = CLASSIFICATION_TIMEOUT_SECONDS if classifying else REQUEST_TIMEOUT_SECONDS
-        stream_scan = model == AGRILINKS_SCAN_MODEL and bool(image_png and len(image_png) > LARGE_SCAN_BYTES)
+        timeout = self.settings.request_timeout_seconds
+        if classifying:
+            timeout = min(timeout, CLASSIFICATION_TIMEOUT_SECONDS)
+        stream_scan = model == AGRILINKS_SCAN_MODEL and bool(image_png)
         content: list[dict[str, Any]] | str
         if image_png:
             image = image_png
             media_type = "image/png"
-            if stream_scan:
+            if stream_scan and len(image_png) > LARGE_SCAN_BYTES:
                 # Compact JPEGs reduce upload time and SSE lets the gateway send output
                 # before a complete scan extraction is ready.
                 pixmap = pymupdf.Pixmap(image_png)

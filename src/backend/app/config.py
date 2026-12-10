@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yml"
@@ -34,6 +34,7 @@ class LLMSettings(BaseModel):
     vision_model: str
     extract_model: str = "vision_sonya"
     max_tokens: int = 32000
+    request_timeout_seconds: float = Field(default=300, gt=0, allow_inf_nan=False)
 
 
 class Settings(BaseModel):
@@ -98,6 +99,7 @@ def load_settings(
             vision_model=vision_model,
             extract_model=env.get("BIOTURING_EXTRACT_MODEL") or vision_model,
             max_tokens=int(env.get("MAX_TOKENS") or 32000),
+            request_timeout_seconds=float(env.get("LLM_REQUEST_TIMEOUT_SECONDS") or 300),
         ),
         data_dir=data_dir,
         database_url=database_url,

@@ -9,6 +9,10 @@ if [ "${1:-}" = worker ]; then
 fi
 
 : "${BIOTURING_API_KEY:?Set BIOTURING_API_KEY in Render}"
+# The first Render deployment pinned the shared worker limit to one.
+export MAX_PARALLEL_DOCUMENTS="${RENDER_MAX_PARALLEL_DOCUMENTS:-2}"
+export LLM_REQUEST_TIMEOUT_SECONDS="${LLM_REQUEST_TIMEOUT_SECONDS:-100}"
+export DOCUMENT_EXTRACTION_SECONDS_PER_PAGE="${DOCUMENT_EXTRACTION_SECONDS_PER_PAGE:-120}"
 # Migrate the BioTuring defaults from the original Render setup to Agrilinks.
 agrilinks_url=https://llm.agrilinks.app/v1
 case "${BIOTURING_BASE_URL:-}" in

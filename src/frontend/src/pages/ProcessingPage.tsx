@@ -296,7 +296,7 @@ export default function ProcessingPage() {
               {job?.status === "PENDING"
                 ? "Đang chờ worker nhận job…"
                 : busy.length > 0
-                  ? `Đang xử lý ${busy.length} chứng từ song song${
+                  ? `Đang xử lý ${busy.length} chứng từ${busy.length > 1 ? " song song" : ""}${
                       queued.length > 0 ? `, ${queued.length} chứng từ đang chờ đến lượt` : ""
                     } — mỗi tệp có tiến trình riêng.`
                   : finalizing

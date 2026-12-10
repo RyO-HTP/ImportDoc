@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -16,7 +17,7 @@ from .extract import ExtractionService, order_extracted_rows
 from .flags import legacy_declaration_mirror_enabled
 from .ingest import compute_checksum, normalize_doc_type, parse_document
 from .page_router import build_page_manifests
-from .llm import LLMClient, LLMError
+from .llm import LLMClient, LLMError, LLMTimeout
 
 log = logging.getLogger("importdoc.pipeline")
 
@@ -109,9 +110,18 @@ async def process_document(
         await session.commit()
 
         await stage("EXTRACTING")
-        rows = await service.extract_sections(
-            doc.filename, path, parsed["pages"], sections, doc.doc_type, parsed["grid"]
-        )
+        seconds_per_page = max(0, int(os.environ.get("DOCUMENT_EXTRACTION_SECONDS_PER_PAGE") or 0))
+        deadline = max(1, parsed["page_count"]) * seconds_per_page or None
+        extraction_budget = asyncio.timeout(deadline)
+        try:
+            async with extraction_budget:
+                rows = await service.extract_sections(
+                    doc.filename, path, parsed["pages"], sections, doc.doc_type, parsed["grid"]
+                )
+        except TimeoutError as exc:
+            if not extraction_budget.expired():
+                raise
+            raise LLMTimeout(f"Trích xuất vượt quá {deadline} giây. Hãy thử lại chứng từ này.") from exc
         rows = order_extracted_rows(rows)
 
         # Report PERSISTING before anything in this session touches the database again:
