@@ -41,11 +41,15 @@ port=${PORT:-10000}
 case "$port" in
     *[!0-9]*) exit 1 ;;
 esac
+revision=${RENDER_GIT_COMMIT:-local}
+case "$revision" in
+    *[!0-9a-f]*) revision=local ;;
+esac
 
 sed -e 's/server backend:8012;/server 127.0.0.1:8012;/' \
     -e "s/listen 80;/listen ${port};/" \
     -e "s/listen \[::\]:80;/listen [::]:${port};/" \
-    -e '/location = \/healthz {/,/^    }/c\    location = /healthz {\n        proxy_pass http://backend/api/v1/health;\n    }' \
+    -e "/location = \/healthz {/,/^    }/c\    location = /healthz {\n        add_header X-ImportDoc-Revision ${revision};\n        proxy_pass http://backend/api/v1/health;\n    }" \
     /etc/importdoc-nginx.conf > /etc/nginx/conf.d/importdoc.conf
 
 nginx -t

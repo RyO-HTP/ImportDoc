@@ -82,6 +82,18 @@ def test_render_dense_scan_uses_grayscale_to_meet_image_budget(tmp_path):
     assert rendered.n == 1
 
 
+def test_render_oversized_pdf_caps_raster_dimensions(tmp_path):
+    path = tmp_path / "oversized-scan.pdf"
+    with pymupdf.open() as document:
+        page = document.new_page(width=1803, height=2443)
+        page.insert_text((72, 72), "Synthetic oversized page")
+        document.save(path)
+
+    raster = pymupdf.Pixmap(render_pdf_page_png(path, 0))
+    assert max(raster.width, raster.height) <= 2600
+    assert raster.height > 2400
+
+
 def test_parse_multi_page_pdf():
     parsed = parse_document(SAMPLE_INPUT / "保单.pdf")
     assert parsed["page_count"] == 10
