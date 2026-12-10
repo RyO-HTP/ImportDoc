@@ -245,7 +245,9 @@ export default function ProcessingPage() {
       title={shipmentQuery.data?.code ?? `Lô #${shipmentId}`}
       subtitle={hasErrors ? "Xem trạng thái và lỗi của từng chứng từ." :
         "Hệ thống đọc tệp, phân loại và trích xuất. Bạn sẽ được đưa sang trang xem lại khi hoàn tất."}
-      actions={job ? <StatusBadge status={job.status} /> : null}
+      actions={job?.status === "DONE" && hasErrors
+        ? <LocalizedStatus tone="amber">Có lỗi xử lý</LocalizedStatus>
+        : job ? <StatusBadge status={job.status} /> : null}
     />
   );
 

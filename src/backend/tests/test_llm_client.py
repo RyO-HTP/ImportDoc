@@ -49,13 +49,11 @@ async def test_gateway_http_error_stops_repeating_requests_during_cooldown(monke
     assert len(requests) == 2
 
 
-async def test_classifier_time_budget_is_shorter_than_extraction(monkeypatch):
+async def test_classifier_timeout_leaves_other_requests_available(monkeypatch):
     import asyncio
 
-    from app.services import llm
-
-    monkeypatch.setattr(llm, "CLASSIFICATION_TIMEOUT_SECONDS", .015)
     client = _client(monkeypatch, [])
+    client.settings.classification_timeout_seconds = .015
 
     async def hanging(**kwargs):
         await asyncio.sleep(5)
@@ -63,6 +61,13 @@ async def test_classifier_time_budget_is_shorter_than_extraction(monkeypatch):
     client.client.chat.completions.create = hanging
     with pytest.raises(LLMTimeout):
         await asyncio.wait_for(client.complete_json("prompt", "classification"), timeout=1)
+
+    async def reply(**kwargs):
+        choice = SimpleNamespace(message=SimpleNamespace(content='{"ok":true}'), finish_reason="stop")
+        return SimpleNamespace(choices=[choice])
+
+    client.client.chat.completions.create = reply
+    assert await client.complete_json("next document", "classification") == {"ok": True}
 
 
 async def test_requests_across_documents_share_the_worker_limit(monkeypatch):

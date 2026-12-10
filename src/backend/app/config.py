@@ -35,6 +35,7 @@ class LLMSettings(BaseModel):
     extract_model: str = "vision_sonya"
     max_tokens: int = 32000
     request_timeout_seconds: float = Field(default=300, gt=0, allow_inf_nan=False)
+    classification_timeout_seconds: float = Field(default=45, gt=0, allow_inf_nan=False)
 
 
 class Settings(BaseModel):
@@ -100,6 +101,7 @@ def load_settings(
             extract_model=env.get("BIOTURING_EXTRACT_MODEL") or vision_model,
             max_tokens=int(env.get("MAX_TOKENS") or 32000),
             request_timeout_seconds=float(env.get("LLM_REQUEST_TIMEOUT_SECONDS") or 300),
+            classification_timeout_seconds=float(env.get("LLM_CLASSIFICATION_TIMEOUT_SECONDS") or 45),
         ),
         data_dir=data_dir,
         database_url=database_url,
