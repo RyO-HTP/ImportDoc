@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import record_audit
 from ..config import parallel_limit, DEFAULT_PARALLEL_DOCUMENTS
 from ..db import session_scope
-from ..models import Document, ExtractedField, Job, JobDocumentStage, Shipment
+from ..models import Document, ExtractedField, Job, JobDocumentStage, Shipment, utcnow
 from .llm import LLMClient
 from . import pipeline
 
@@ -46,6 +46,7 @@ async def _update_progress(job_id: int, _retry: int = 0, **values) -> None:
                 return
             for key, value in values.items():
                 setattr(job, key, value)
+            job.updated_at = utcnow()
     except SQLAlchemyError as exc:
         if _retry < len(_PROGRESS_RETRY_DELAYS):
             await asyncio.sleep(_PROGRESS_RETRY_DELAYS[_retry])
@@ -79,7 +80,10 @@ async def _set_document_stage(
                     update(Job).where(Job.id == job_id, Job.attempts == job.attempts).values(
                         document_done=case((Job.document_done < Job.document_total, Job.document_done + 1),
                                            else_=Job.document_total),
-                        current_stage=FINAL_STAGE, current_document_id=None,
+                        current_document_id=case((Job.current_document_id == document_id, None),
+                                                 else_=Job.current_document_id),
+                        current_stage=case((Job.current_document_id == document_id, None), else_=Job.current_stage),
+                        updated_at=utcnow(),
                     )
                 )
                 return
@@ -93,6 +97,7 @@ async def _set_document_stage(
             )
             job.current_stage = stage
             job.current_document_id = document_id
+            job.updated_at = utcnow()
     except SQLAlchemyError as exc:
         # The stage table only feeds the UI stepper, so a write that cannot succeed
         # must not abort the extraction that reported the stage. Retry first: losing

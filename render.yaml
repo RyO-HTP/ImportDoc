@@ -11,5 +11,5 @@ services:
         sync: false
       - key: BIOTURING_BASE_URL
         value: https://llm.agrilinks.app/v1
-      - key: MAX_PARALLEL_DOCUMENTS
-        value: "1"
+      - key: RENDER_MAX_PARALLEL_DOCUMENTS
+        value: "2"

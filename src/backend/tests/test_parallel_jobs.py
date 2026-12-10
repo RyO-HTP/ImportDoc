@@ -186,6 +186,63 @@ async def test_parallel_documents_do_not_lock_each_other_out(engine_db, tmp_path
     await dispose()
 
 
+async def test_stalled_extraction_fails_one_file_and_finishes_the_batch(engine_db, tmp_path, monkeypatch):
+    from app import worker
+    from app.services import pipeline
+    from app.services.schemas import ClassificationOut
+
+    create_all, session_scope, dispose = engine_db
+    await create_all()
+    monkeypatch.setenv("DOCUMENT_EXTRACTION_SECONDS_PER_PAGE", "1")
+    monkeypatch.setenv("MAX_PARALLEL_DOCUMENTS", "2")
+    monkeypatch.setattr(pipeline, "parse_document", lambda path: {
+        "page_count": 1, "has_text_layer": False, "pages": [""], "grid": None,
+    })
+
+    class Service:
+        def __init__(self, llm):
+            pass
+
+        async def classify_document(self, filename, path, pages, grid):
+            return ClassificationOut(doc_type="COMMERCIAL_INVOICE")
+
+        async def extract_sections(self, filename, *args):
+            if filename == "stall.png":
+                await asyncio.Future()
+            return []
+
+    monkeypatch.setattr(pipeline, "ExtractionService", Service)
+    try:
+        async with session_scope() as session:
+            shipment = Shipment(code="STALL", status="PROCESSING")
+            session.add(shipment)
+            await session.flush()
+            files = [
+                Document(shipment_id=shipment.id, filename=name, file_ext="png",
+                         storage_path=str(tmp_path / name), checksum=name, status="UPLOADED")
+                for name in ("stall.png", "fast.png")
+            ]
+            session.add_all(files)
+            await session.flush()
+            stalled, fast = (document.id for document in files)
+            session.add(Job(kind="PROCESS_DOCUMENTS", payload={"document_ids": [stalled, fast]},
+                            idempotency_key="stall"))
+
+        job_id = await worker.claim_job()
+        assert await asyncio.wait_for(worker.run_process_job(job_id, llm=None), timeout=5)
+        async with session_scope() as session:
+            failed_doc = await session.get(Document, stalled)
+            assert failed_doc.status == "FAILED"
+            assert "vượt quá 1 giây" in failed_doc.error
+            assert (await session.get(Document, fast)).status == "EXTRACTED"
+            job = await session.get(Job, job_id)
+            assert job.document_done == 2
+            assert job.current_stage == "FINALIZING"
+            assert "1/2" in job.error
+    finally:
+        await dispose()
+
+
 async def test_requeued_job_drops_stage_rows_of_the_abandoned_attempt(engine_db):
     create_all, session_scope, dispose = engine_db
     await create_all()

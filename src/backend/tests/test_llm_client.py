@@ -33,7 +33,8 @@ async def test_gateway_http_error_stops_repeating_requests_during_cooldown(monke
 
     async def unavailable(**kwargs):
         requests.append(kwargs)
-        raise APIStatusError("bad gateway", body=None, response=SimpleNamespace(status_code=502, headers={}, request=None))
+        response = SimpleNamespace(status_code=502, headers={}, request=SimpleNamespace(headers={}))
+        raise APIStatusError("bad gateway", body=None, response=response)
 
     client.client.chat.completions.create = unavailable
     for _ in range(2):
