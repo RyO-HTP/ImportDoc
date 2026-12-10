@@ -4,6 +4,7 @@ import json
 from random import Random
 from types import SimpleNamespace
 
+import httpx
 import pymupdf
 import pytest
 from openai import APIStatusError
@@ -33,7 +34,7 @@ async def test_gateway_http_error_stops_repeating_requests_during_cooldown(monke
 
     async def unavailable(**kwargs):
         requests.append(kwargs)
-        response = SimpleNamespace(status_code=502, headers={}, request=SimpleNamespace(headers={}))
+        response = httpx.Response(502, request=httpx.Request("POST", "http://x/v1/chat/completions"))
         raise APIStatusError("bad gateway", body=None, response=response)
 
     client.client.chat.completions.create = unavailable
