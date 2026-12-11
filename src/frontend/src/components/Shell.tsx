@@ -11,6 +11,7 @@ const precisionLinks = [
   { to: "/huong-dan#xuat-excel", label: "Xuất Excel" },
 ];
 const supportLinks = [{ to: "/lien-he", label: "Hỗ trợ" }];
+const routeSearchPage = "/logistics-travel-booking.html";
 
 const navLinkClasses =
   "type-nav-link inline-flex min-h-11 items-center text-body-on-dark opacity-85 sm:min-h-0";
@@ -19,7 +20,7 @@ export function GlobalNav() {
   return (
     <nav aria-label="Điều hướng chính" className="bg-black text-body-on-dark">
       <Container width="content" className="px-4 sm:px-6">
-        <div className="flex h-11 items-center justify-between gap-6">
+        <div className="flex h-11 items-center justify-between gap-3 sm:gap-6">
           <Link to="/" className="flex shrink-0 items-center gap-2">
             <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full border border-body-on-dark" />
             <span className="type-body-strong text-body-on-dark">ImportDoc AI</span>
@@ -39,6 +40,7 @@ export function GlobalNav() {
                 </Link>
               </li>
             ))}
+            <li><a href={routeSearchPage} className={navLinkClasses}>Tra cứu tuyến</a></li>
             {supportLinks.map((link) => (
               <li key={link.label}>
                 <Link to={link.to} className={navLinkClasses}>
@@ -47,7 +49,8 @@ export function GlobalNav() {
               </li>
             ))}
           </ul>
-          <div className="shrink-0 min-[834px]:hidden">
+          <div className="flex shrink-0 items-center gap-2 min-[834px]:hidden">
+            <a href={routeSearchPage} className={navLinkClasses}>Tra tuyến</a>
             <ButtonLink to="/" size="sm" className="min-h-9 px-3 text-fine-print">
               Lô hàng
             </ButtonLink>
