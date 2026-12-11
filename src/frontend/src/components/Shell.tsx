@@ -5,7 +5,7 @@ import { Button, Container } from "./ui";
 const shipmentListPath = "/#danh-sach-lo-hang";
 const navigation = [
   { to: shipmentListPath, label: "Lô hàng" },
-  { to: "/huong-dan#tai-chung-tu", label: "Tài liệu" },
+  { to: "/huong-dan", label: "Hướng dẫn sử dụng" },
   { to: "/huong-dan#xuat-excel", label: "Xuất Excel" },
   { to: "/lien-he", label: "Hỗ trợ" },
 ];
