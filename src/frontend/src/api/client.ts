@@ -17,6 +17,13 @@ import type {
 } from "./types";
 
 const BASE = "/api/v1";
+export const SESSION_EXPIRED_EVENT = "importdoc:session-expired";
+
+export interface AccessSession {
+  required: boolean;
+  configured: boolean;
+  authenticated: boolean;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -24,6 +31,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/access/")) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
     let message = `${res.status} ${res.statusText}`;
     try {
       const body = await res.json();
@@ -38,6 +48,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  accessSession: () => request<AccessSession>("/access/session", { cache: "no-store" }),
+  login: (code: string) => request<{ authenticated: boolean }>("/access/login", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  }),
+  logout: () => request<void>("/access/logout", { method: "POST" }),
   listShipments: (params: { q?: string; status?: string } = {}) => {
     const qs = new URLSearchParams();
     if (params.q) qs.set("q", params.q);

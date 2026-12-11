@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config.yml"
@@ -42,6 +42,9 @@ class Settings(BaseModel):
     llm: LLMSettings
     data_dir: Path
     database_url: str
+    require_login: bool = False
+    access_code: SecretStr = SecretStr("")
+    secure_session_cookie: bool = False
 
 
 def _load_provider_block(config_path: Path) -> dict[str, Any]:
@@ -105,4 +108,7 @@ def load_settings(
         ),
         data_dir=data_dir,
         database_url=database_url,
+        require_login=env.get("RENDER") == "true" or env.get("IMPORTDOC_REQUIRE_LOGIN") == "true",
+        access_code=SecretStr(env.get("IMPORTDOC_ACCESS_CODE") or ""),
+        secure_session_cookie=env.get("RENDER") == "true",
     )

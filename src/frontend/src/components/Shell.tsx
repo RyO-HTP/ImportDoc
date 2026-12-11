@@ -10,7 +10,15 @@ const navigation = [
   { to: "/lien-he", label: "Hỗ trợ" },
 ];
 
-export function GlobalNav({ cinematic = false }: { cinematic?: boolean }) {
+export function GlobalNav({
+  cinematic = false,
+  onSignOut,
+  signingOut = false,
+}: {
+  cinematic?: boolean;
+  onSignOut?: () => void;
+  signingOut?: boolean;
+}) {
   return (
     <nav aria-label="Điều hướng chính" className={`importdoc-nav${cinematic ? " importdoc-nav-on-hero" : ""}`}>
       <div className="importdoc-nav-inner">
@@ -21,7 +29,11 @@ export function GlobalNav({ cinematic = false }: { cinematic?: boolean }) {
         <ul className="importdoc-nav-links">
           {navigation.map(({ to, label }) => <li key={to}><Link to={to}>{label}</Link></li>)}
         </ul>
-        <Link to={shipmentListPath} className="importdoc-nav-cta">Danh sách lô hàng</Link>
+        {onSignOut ? (
+          <button type="button" className="importdoc-nav-cta" onClick={onSignOut} disabled={signingOut}>
+            {signingOut ? "Đang đăng xuất…" : "Đăng xuất"}
+          </button>
+        ) : <Link to={shipmentListPath} className="importdoc-nav-cta">Danh sách lô hàng</Link>}
         <details className="importdoc-nav-menu">
           <summary>Menu</summary>
           <ul>
@@ -30,6 +42,13 @@ export function GlobalNav({ cinematic = false }: { cinematic?: boolean }) {
                 <Link to={to} onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>{label}</Link>
               </li>
             ))}
+            {onSignOut && (
+              <li>
+                <button type="button" onClick={onSignOut} disabled={signingOut}>
+                  {signingOut ? "Đang đăng xuất…" : "Đăng xuất"}
+                </button>
+              </li>
+            )}
           </ul>
         </details>
       </div>
@@ -279,9 +298,11 @@ export interface ShellProps {
   children: ReactNode;
   subNav?: ReactNode;
   footer?: boolean;
+  onSignOut?: () => void;
+  signingOut?: boolean;
 }
 
-export default function Shell({ children, subNav, footer = true }: ShellProps) {
+export default function Shell({ children, subNav, footer = true, onSignOut, signingOut }: ShellProps) {
   const location = useLocation();
   useEffect(() => {
     if (!location.hash) window.scrollTo(0, 0);
@@ -295,7 +316,7 @@ export default function Shell({ children, subNav, footer = true }: ShellProps) {
       >
         Bỏ qua điều hướng
       </a>
-      <GlobalNav cinematic={location.pathname === "/"} />
+      <GlobalNav cinematic={location.pathname === "/"} onSignOut={onSignOut} signingOut={signingOut} />
       {subNav}
       <main id="noi-dung" className="flex-1">
         {children}
