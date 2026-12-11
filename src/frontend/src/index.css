@@ -144,19 +144,11 @@
   white-space: nowrap;
 }
 .importdoc-brand-mark {
-  display: grid;
-  width: 27px;
-  height: 27px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--color-action-dark);
-}
-.importdoc-brand-mark::after {
-  width: 16px;
-  height: 12px;
-  background: var(--color-tile-3);
-  clip-path: polygon(0 50%, 84% 0, 100% 34%, 40% 68%, 26% 100%);
-  content: "";
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
 }
 .importdoc-nav-links {
   display: flex;
@@ -210,6 +202,7 @@
     grid-template-columns: 1fr auto;
     min-height: 66px;
   }
+  .importdoc-brand-mark { width: 34px; height: 34px; border-radius: 8px; }
   .importdoc-nav-links, .importdoc-nav-cta { display: none; }
   .importdoc-nav-menu { position: relative; display: block; }
 }

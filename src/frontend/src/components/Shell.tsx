@@ -15,7 +15,7 @@ export function GlobalNav({ cinematic = false }: { cinematic?: boolean }) {
     <nav aria-label="Điều hướng chính" className={`importdoc-nav${cinematic ? " importdoc-nav-on-hero" : ""}`}>
       <div className="importdoc-nav-inner">
         <Link to="/" className="importdoc-brand">
-          <span aria-hidden="true" className="importdoc-brand-mark" />
+          <img className="importdoc-brand-mark" src="/importdoc-mark.png" alt="" width={40} height={40} />
           ImportDoc AI
         </Link>
         <ul className="importdoc-nav-links">
