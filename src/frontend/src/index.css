@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./assets/logistics/inter.css";
+@import "./assets/logistics/lora.css";
 @import "./components/shipment-hero.css";
 
 @theme {
@@ -102,6 +103,7 @@
 
   --font-display: "Inter", "SF Pro Display", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Inter", "SF Pro Text", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: "Lora", Georgia, "Times New Roman", serif;
 }
 
 .importdoc-nav {
@@ -135,9 +137,10 @@
   gap: 10px;
   width: fit-content;
   align-items: center;
-  font-size: 21px;
-  font-weight: 770;
-  letter-spacing: -.058em;
+  font-size: clamp(1.0625rem, 1.6vw, 1.3125rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.035em;
   white-space: nowrap;
 }
 .importdoc-brand-mark {
@@ -158,8 +161,9 @@
 .importdoc-nav-links {
   display: flex;
   gap: clamp(16px, 2.6vw, 40px);
-  font-size: 14px;
-  font-weight: 620;
+  font-size: .875rem;
+  font-weight: 550;
+  line-height: 1.4;
   white-space: nowrap;
 }
 .importdoc-nav-cta, .importdoc-nav-menu summary {
@@ -168,8 +172,9 @@
   border: 1px solid #fff0db82;
   border-radius: 999px;
   background: #25191542;
-  font-size: 14px;
-  font-weight: 660;
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.4;
   white-space: nowrap;
 }
 .importdoc-nav-menu { display: none; }
