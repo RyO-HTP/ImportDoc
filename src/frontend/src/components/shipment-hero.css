@@ -1,0 +1,213 @@
+@property --shipment-wipe-front {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+.shipment-hero {
+  --hero-gutter: max(5vw, calc((100% - 1430px) / 2));
+  position: relative;
+  isolation: isolate;
+  min-height: 650px;
+  height: min(87svh, 880px);
+  color: #fffaf5;
+  background: #655958;
+}
+
+.shipment-hero-scenes, .shipment-hero-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.shipment-hero-scene[data-current] { z-index: 1; }
+.shipment-hero-scene[data-wipe] {
+  mask-image: linear-gradient(to left, #000 max(0%, calc(var(--shipment-wipe-front) - 30%)), transparent var(--shipment-wipe-front));
+  animation: shipment-wipe 1.12s cubic-bezier(.55,.05,.3,.99) both;
+}
+.shipment-hero-scene > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 48%;
+  transform: scale(1.025);
+}
+.shipment-hero-scene[data-current] > img {
+  animation: shipment-photo-drift 10s linear both;
+}
+.shipment-hero-scene::after {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, #2f20295c, transparent 23%, transparent 68%, var(--color-parchment)),
+    linear-gradient(90deg, #20171868, #21161823 52%, transparent 80%);
+  content: "";
+}
+.shipment-hero-title {
+  position: absolute;
+  z-index: 1;
+  top: 22%;
+  left: var(--hero-gutter);
+  display: grid;
+  gap: .07em;
+  margin: 0;
+  font-size: clamp(72px, 9vw, 137px);
+  font-weight: 800;
+  line-height: .96;
+  letter-spacing: -.069em;
+  text-transform: uppercase;
+  text-shadow: 0 12px 70px #351d1c3b;
+}
+.shipment-hero-title span:last-child { color: #ffe0c7; }
+
+.shipment-hero-mist {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 43%;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse, #ffe9dbb0, #ffdaca38 44%, transparent 73%);
+  filter: blur(15px);
+  mix-blend-mode: screen;
+  animation: shipment-mist 1.12s cubic-bezier(.55,.05,.3,.99) both;
+}
+
+.shipment-hero-inner { position: absolute; z-index: 3; inset: 0; }
+.shipment-hero-description {
+  position: absolute;
+  left: var(--hero-gutter);
+  bottom: 25%;
+  width: min(560px, 64%);
+  margin: 0;
+  font-size: clamp(16px, 1.6vw, 22px);
+  font-weight: 520;
+  line-height: 1.52;
+  text-wrap: pretty;
+  text-shadow: 0 2px 14px #1d110ff0, 0 2px 7px #1d110fe0;
+}
+.shipment-hero-rail {
+  position: absolute;
+  right: var(--hero-gutter);
+  top: 22%;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: clamp(90px, 12vw, 165px);
+}
+.shipment-hero-rail > button {
+  width: clamp(44px, 5vw, 70px);
+  aspect-ratio: 1;
+  padding: 3px;
+  border: 1px solid #fff4eabb;
+  border-radius: 50%;
+  background: #2d232660;
+  color: #fffaf5;
+  transition: width .34s ease, transform .22s ease;
+}
+.shipment-hero-rail > button:hover { transform: scale(1.06); }
+.shipment-hero-rail > button[aria-pressed="true"] {
+  width: clamp(72px, 8.6vw, 126px);
+  padding: 5px;
+  outline: 1px solid #ffead9b0;
+  outline-offset: 4px;
+}
+.shipment-hero-rail button img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  display: block;
+}
+.shipment-hero-rail > span {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  text-shadow: 0 2px 7px #2b1917;
+}
+.shipment-hero-rail > .shipment-hero-pause { width: 32px; font-size: 14px; }
+.shipment-hero-search {
+  position: absolute;
+  left: 50%;
+  bottom: 8%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  width: min(90%, 1100px);
+  padding: 8px;
+  border: 1px solid #fff6ec;
+  border-radius: 21px;
+  color: var(--color-ink);
+  background: #fffdf9;
+  box-shadow: 0 18px 42px #593b3029;
+  transform: translateX(-50%);
+}
+.shipment-hero-search-field {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 8px 13px;
+  color: var(--color-ink-48);
+  font-size: 13px;
+  font-weight: 680;
+}
+.shipment-hero-search-field input {
+  width: 100%;
+  min-width: 0;
+  padding-block: 2px;
+  border: 0;
+  color: var(--color-ink);
+  background: none;
+  font-size: 16px;
+  font-weight: 570;
+}
+.shipment-hero-search-field input::placeholder { color: var(--color-ink-48); }
+.shipment-hero-search > button {
+  min-height: 44px;
+  padding: 9px 20px;
+  border: 1px solid #d8b9a6;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 690;
+}
+.shipment-hero-find { background: #f5e5da; color: #37241b; }
+.shipment-hero-find:hover { background: #edd4c5; }
+.shipment-hero-search > .shipment-hero-create { border-color: #27201d; background: #27201d; color: #fffaf5; }
+.shipment-hero-create:hover { background: #69402e; }
+
+.shipment-list-section {
+  background: linear-gradient(var(--color-parchment), #fff8f1 85%);
+  scroll-margin-top: 18px;
+}
+.shipment-list-section h1 {
+  font-size: clamp(32px, 4vw, 57px);
+  line-height: 1.08;
+  letter-spacing: -.062em;
+  font-weight: 755;
+}
+
+@keyframes shipment-wipe { to { --shipment-wipe-front: 132%; } }
+@keyframes shipment-photo-drift { to { transform: scale(1.075) translate(-.5%, .6%); } }
+@keyframes shipment-mist {
+  0% { left: 111%; opacity: 0; }
+  48% { opacity: .78; }
+  100% { left: -15%; opacity: 0; }
+}
+
+@media (max-width: 850px) {
+  .shipment-hero-title { font-size: clamp(50px, 10vw, 96px); }
+}
+@media (max-width: 560px) {
+  .shipment-hero { min-height: 610px; height: 87svh; }
+  .shipment-hero-title { top: 22%; font-size: clamp(42px, 10.7vw, 60px); }
+  .shipment-hero-scene > img { object-position: 60% 50%; }
+  .shipment-hero-rail { top: 46%; gap: 8px; width: 52px; }
+  .shipment-hero-rail > button { width: 33px; padding: 2px; }
+  .shipment-hero-rail > button[aria-pressed="true"] { width: 45px; padding: 3px; outline-offset: 2px; }
+  .shipment-hero-rail > span { display: none; }
+  .shipment-hero-rail > .shipment-hero-pause { width: 29px; }
+  .shipment-hero-description { bottom: 32%; width: 70%; }
+  .shipment-hero-search { bottom: 6%; width: 92%; grid-template-columns: repeat(2, 1fr); border-radius: 17px; }
+  .shipment-hero-search-field { grid-column: 1 / -1; padding-block: 6px; }
+  .shipment-hero-search > button { padding-inline: 9px; border-radius: 11px; }
+}

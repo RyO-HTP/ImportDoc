@@ -1,9 +1,10 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { formatApiTimestamp } from "../api/timestamps";
 import type { ShipmentStatus, ShipmentSummary } from "../api/types";
+import ShipmentHero from "../components/ShipmentHero";
 import {
   Button,
   Callout,
@@ -21,11 +22,11 @@ import {
 
 const STATUS_OPTIONS: { value: "" | ShipmentStatus; label: string }[] = [
   { value: "", label: "Tất cả" },
-  { value: "DRAFT", label: "DRAFT" },
-  { value: "PROCESSING", label: "PROCESSING" },
-  { value: "NEEDS_REVIEW", label: "NEEDS_REVIEW" },
-  { value: "READY_TO_EXPORT", label: "READY_TO_EXPORT" },
-  { value: "EXPORTED", label: "EXPORTED" },
+  { value: "DRAFT", label: "Bản nháp" },
+  { value: "PROCESSING", label: "Đang xử lý" },
+  { value: "NEEDS_REVIEW", label: "Cần xem lại" },
+  { value: "READY_TO_EXPORT", label: "Sẵn sàng xuất" },
+  { value: "EXPORTED", label: "Đã xuất" },
 ];
 
 function useDebounced<T>(value: T, delay = 250): T {
@@ -140,7 +141,7 @@ function CreateShipmentForm({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className={`${CARD} mb-6 p-6`} aria-label="Tạo lô hàng mới">
+    <form id="tao-lo-hang" onSubmit={handleSubmit} className={`${CARD} mb-6 p-6`} aria-label="Tạo lô hàng mới">
       <div className="grid gap-5 sm:grid-cols-2">
         <FormField label="Mã lô hàng" htmlFor={codeId}>
           <input
@@ -184,6 +185,7 @@ function CreateShipmentForm({ onDone }: { onDone: () => void }) {
 }
 
 export default function ShipmentsPage() {
+  const location = useLocation();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"" | ShipmentStatus>("");
   const [showForm, setShowForm] = useState(false);
@@ -196,57 +198,51 @@ export default function ShipmentsPage() {
 
   const shipments = shipmentsQuery.data;
 
+  useEffect(() => {
+    if (location.hash === "#danh-sach-lo-hang") {
+      document.getElementById("danh-sach-lo-hang")?.scrollIntoView();
+    }
+  }, [location.key, location.hash]);
+
+  function openCreateForm() {
+    if (showForm) document.querySelector<HTMLInputElement>("#tao-lo-hang input")?.focus();
+    else setShowForm(true);
+  }
+
   return (
     <>
-      <Section tone="light">
+      <ShipmentHero
+        search={search}
+        onSearchChange={setSearch}
+        onSearch={() => {
+          const list = document.getElementById("tieu-de-lo-hang");
+          list?.focus({ preventScroll: true });
+          list?.scrollIntoView();
+        }}
+        onCreate={openCreateForm}
+      />
+      <Section id="danh-sach-lo-hang" tone="parchment" className="shipment-list-section !pt-7">
         <Container width="content">
-          <PageHeader
-            title="Danh sách lô hàng"
-            subtitle="Theo dõi và xử lý chứng từ nhập khẩu theo từng lô hàng."
-            actions={
-              <Button variant="primary" onClick={() => setShowForm((v) => !v)}>
-                {showForm ? "Đóng" : "Tạo lô hàng"}
-              </Button>
-            }
-          />
+          <div id="tieu-de-lo-hang" tabIndex={-1}>
+            <PageHeader
+              title="Danh sách lô hàng"
+              subtitle="Theo dõi và xử lý chứng từ nhập khẩu theo từng lô hàng."
+              actions={
+                <Button variant="primary" onClick={() => setShowForm((v) => !v)}>
+                  {showForm ? "Đóng" : "Tạo lô hàng"}
+                </Button>
+              }
+            />
+          </div>
 
           {showForm && <CreateShipmentForm onDone={() => setShowForm(false)} />}
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative w-full sm:max-w-[420px]">
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 16 16"
-                className="pointer-events-none absolute top-1/2 left-5 h-3.5 w-3.5 -translate-y-1/2 fill-none stroke-ink-48"
-                strokeWidth="1.6"
-              >
-                <circle cx="7" cy="7" r="4.5" />
-                <path d="M10.5 10.5 14 14" strokeLinecap="round" />
-              </svg>
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm theo mã lô hoặc khách hàng"
-                aria-label="Tìm kiếm lô hàng"
-                className="h-11 w-full rounded-pill border border-[rgba(0,0,0,0.08)] bg-canvas pr-5 pl-11 type-body text-ink placeholder:text-ink-48 transition-colors duration-150 focus:border-action focus:outline-none"
-              />
-            </div>
-            <div
-              role="group"
-              aria-label="Lọc theo trạng thái"
-              className="flex flex-wrap items-center gap-2 sm:ml-auto"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <Chip
-                  key={opt.value || "all"}
-                  active={status === opt.value}
-                  onClick={() => setStatus(opt.value)}
-                >
-                  {opt.label}
-                </Chip>
-              ))}
-            </div>
+          <div role="group" aria-label="Lọc theo trạng thái" className="flex flex-wrap items-center gap-2">
+            {STATUS_OPTIONS.map((opt) => (
+              <Chip key={opt.value || "all"} active={status === opt.value} onClick={() => setStatus(opt.value)}>
+                {opt.label}
+              </Chip>
+            ))}
           </div>
 
           <div className="mt-6">
@@ -298,11 +294,6 @@ export default function ShipmentsPage() {
               </div>
             )}
           </div>
-        </Container>
-      </Section>
-      <Section tone="parchment" className="!py-12">
-        <Container width="content">
-          <span className="sr-only">Hết danh sách lô hàng.</span>
         </Container>
       </Section>
     </>

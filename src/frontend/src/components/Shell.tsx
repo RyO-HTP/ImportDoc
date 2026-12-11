@@ -1,62 +1,38 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
-import { Button, ButtonLink, Container } from "./ui";
+import { Link, useLocation } from "react-router-dom";
+import { Button, Container } from "./ui";
 
-const productLinks = [
-  { to: "/", label: "Danh sách lô hàng" },
-];
-const precisionLinks = [
-  { to: "/", label: "Lô hàng" },
+const shipmentListPath = "/#danh-sach-lo-hang";
+const navigation = [
+  { to: shipmentListPath, label: "Lô hàng" },
   { to: "/huong-dan#tai-chung-tu", label: "Tài liệu" },
   { to: "/huong-dan#xuat-excel", label: "Xuất Excel" },
+  { to: "/lien-he", label: "Hỗ trợ" },
 ];
-const supportLinks = [{ to: "/lien-he", label: "Hỗ trợ" }];
-const routeSearchPage = "/logistics-travel-booking.html";
 
-const navLinkClasses =
-  "type-nav-link inline-flex min-h-11 items-center text-body-on-dark opacity-85 sm:min-h-0";
-
-export function GlobalNav() {
+export function GlobalNav({ cinematic = false }: { cinematic?: boolean }) {
   return (
-    <nav aria-label="Điều hướng chính" className="bg-black text-body-on-dark">
-      <Container width="content" className="px-4 sm:px-6">
-        <div className="flex h-11 items-center justify-between gap-3 sm:gap-6">
-          <Link to="/" className="flex shrink-0 items-center gap-2">
-            <span aria-hidden="true" className="h-3.5 w-3.5 rounded-full border border-body-on-dark" />
-            <span className="type-body-strong text-body-on-dark">ImportDoc AI</span>
-          </Link>
-          <ul className="hidden items-center gap-5 min-[834px]:flex">
-            {productLinks.map((link) => (
-              <li key={link.to}>
-                <NavLink to={link.to} end className={navLinkClasses}>
-                  {link.label}
-                </NavLink>
-              </li>
-            ))}
-            {precisionLinks.map((link) => (
-              <li key={link.label}>
-                <Link to={link.to} className={navLinkClasses}>
-                  {link.label}
-                </Link>
-              </li>
-            ))}
-            <li><a href={routeSearchPage} className={navLinkClasses}>Tra cứu tuyến</a></li>
-            {supportLinks.map((link) => (
-              <li key={link.label}>
-                <Link to={link.to} className={navLinkClasses}>
-                  {link.label}
-                </Link>
+    <nav aria-label="Điều hướng chính" className={`importdoc-nav${cinematic ? " importdoc-nav-on-hero" : ""}`}>
+      <div className="importdoc-nav-inner">
+        <Link to="/" className="importdoc-brand">
+          <span aria-hidden="true" className="importdoc-brand-mark" />
+          ImportDoc AI
+        </Link>
+        <ul className="importdoc-nav-links">
+          {navigation.map(({ to, label }) => <li key={to}><Link to={to}>{label}</Link></li>)}
+        </ul>
+        <Link to={shipmentListPath} className="importdoc-nav-cta">Danh sách lô hàng</Link>
+        <details className="importdoc-nav-menu">
+          <summary>Menu</summary>
+          <ul>
+            {navigation.map(({ to, label }) => (
+              <li key={to}>
+                <Link to={to} onClick={(event) => event.currentTarget.closest("details")?.removeAttribute("open")}>{label}</Link>
               </li>
             ))}
           </ul>
-          <div className="flex shrink-0 items-center gap-2 min-[834px]:hidden">
-            <a href={routeSearchPage} className={navLinkClasses}>Tra tuyến</a>
-            <ButtonLink to="/" size="sm" className="min-h-9 px-3 text-fine-print">
-              Lô hàng
-            </ButtonLink>
-          </div>
-        </div>
-      </Container>
+        </details>
+      </div>
     </nav>
   );
 }
@@ -306,15 +282,20 @@ export interface ShellProps {
 }
 
 export default function Shell({ children, subNav, footer = true }: ShellProps) {
+  const location = useLocation();
+  useEffect(() => {
+    if (!location.hash) window.scrollTo(0, 0);
+  }, [location.pathname, location.hash]);
+
   return (
-    <div className="flex min-h-screen flex-col bg-parchment text-ink">
+    <div className="relative flex min-h-screen flex-col bg-parchment text-ink">
       <a
         href="#noi-dung"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-sm focus:bg-canvas focus:px-3 focus:py-2 focus:text-caption focus:text-action"
       >
         Bỏ qua điều hướng
       </a>
-      <GlobalNav />
+      <GlobalNav cinematic={location.pathname === "/"} />
       {subNav}
       <main id="noi-dung" className="flex-1">
         {children}
