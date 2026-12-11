@@ -49,7 +49,7 @@ class AccessSessions:
     def __init__(self, settings: Settings):
         code = settings.access_code.get_secret_value().strip()
         self.required = bool(code) or settings.require_login
-        self.code_digest = _digest(code) if 24 <= len(code) <= 256 else None
+        self.code_digest = _digest(code) if 16 <= len(code) <= 256 else None
         self.secure_cookie = settings.secure_session_cookie
         self.sessions: dict[bytes, float] = {}
         self.attempts: dict[str, tuple[int, float]] = {}

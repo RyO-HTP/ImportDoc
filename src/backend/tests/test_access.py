@@ -5,7 +5,7 @@ from pydantic import SecretStr
 from app.access import COOKIE_NAME, install_access_control
 from app.config import LLMSettings, Settings
 
-TEST_CODE = "local-test-only-access-code-0123456"
+TEST_CODE = "test-access-code"
 
 
 def make_client(tmp_path, code=TEST_CODE, *, required=True):
