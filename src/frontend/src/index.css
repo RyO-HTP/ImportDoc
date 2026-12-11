@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "./assets/logistics/inter.css";
-@import "./assets/logistics/lora.css";
+@import "./assets/logistics/google-sans-flex.css";
 @import "./components/shipment-hero.css";
 
 @theme {
@@ -103,7 +103,7 @@
 
   --font-display: "Inter", "SF Pro Display", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Inter", "SF Pro Text", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-editorial: "Lora", Georgia, "Times New Roman", serif;
+  --font-home-heading: "Google Sans Flex", var(--font-sans);
 }
 
 .importdoc-nav {
