@@ -2,6 +2,7 @@
 @import "./assets/logistics/inter.css";
 @import "./assets/logistics/google-sans-flex.css";
 @import "./components/shipment-hero.css";
+@import "./pages/login.css";
 
 @theme {
   --color-action: #1454b4;
@@ -193,10 +194,10 @@
   font-weight: 600;
   box-shadow: 0 12px 30px #0a172c4f;
 }
-.importdoc-nav-menu ul a { display: block; min-height: 44px; padding: 10px 12px; border-radius: 7px; }
-.importdoc-nav-menu ul a:hover { background: var(--color-parchment); }
-.importdoc-nav :is(a, summary):focus-visible { outline-color: var(--color-action-dark); }
-.importdoc-nav-menu ul a:focus-visible { outline-color: var(--color-action-focus); }
+.importdoc-nav-menu ul :is(a, button) { display: block; width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 7px; text-align: left; }
+.importdoc-nav-menu ul :is(a, button):hover { background: var(--color-parchment); }
+.importdoc-nav :is(a, button, summary):focus-visible { outline-color: var(--color-action-dark); }
+.importdoc-nav-menu ul :is(a, button):focus-visible { outline-color: var(--color-action-focus); }
 @media (max-width: 880px) {
   .importdoc-nav-inner, .importdoc-nav-on-hero .importdoc-nav-inner {
     grid-template-columns: 1fr auto;

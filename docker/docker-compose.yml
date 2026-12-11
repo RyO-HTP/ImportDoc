@@ -12,9 +12,6 @@ x-backend: &backend
     context: ..
     dockerfile: docker/backend.Dockerfile
   image: importdoc-ai-backend:latest
-  env_file:
-    - path: ../.env
-      required: false
   environment:
     IMPORTDOC_CONFIG: /app/config.yml
     DATA_DIR: /app/data/storage
@@ -35,6 +32,11 @@ services:
   # HTTP API. Only enqueues jobs; extraction runs in `worker`.
   backend:
     <<: *backend
+    env_file:
+      - path: ../.env
+        required: false
+      - path: ../.env.importdoc-access
+        required: false
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8012", "--proxy-headers"]
     expose:
       - "8012"
@@ -48,6 +50,9 @@ services:
   # Durable job runner: claims queued Processing jobs and writes extraction results.
   worker:
     <<: *backend
+    env_file:
+      - path: ../.env
+        required: false
     command: ["python", "-m", "app.worker"]
     depends_on:
       backend:

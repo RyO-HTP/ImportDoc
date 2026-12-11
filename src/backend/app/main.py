@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .api import consistency, declaration, documents, exports, jobs, review, shipments
+from .access import install_access_control
 from .config import load_settings
 from .db import create_all, dispose, init_engine
 from .deps import get_session, init_state
@@ -62,6 +63,7 @@ def create_app(settings=None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    install_access_control(app, settings)
 
     @app.get("/api/v1/health")
     async def health():

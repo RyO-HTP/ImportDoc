@@ -1,0 +1,239 @@
+.importdoc-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  min-height: 100svh;
+  background: #f7fbff;
+  color: var(--color-ink);
+}
+
+.importdoc-access-visual {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6rem;
+  overflow: hidden;
+  padding: clamp(2rem, 5.2vw, 5.5rem);
+  color: white;
+  background: #0a172c;
+}
+
+.importdoc-access-photo,
+.importdoc-access-photo img,
+.importdoc-access-visual::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.importdoc-access-photo,
+.importdoc-access-photo img {
+  object-fit: cover;
+  object-position: 65% center;
+  pointer-events: none;
+}
+
+.importdoc-access-photo {
+  z-index: -3;
+}
+
+.importdoc-access-photo-dawn {
+  z-index: -2;
+  animation: importdoc-access-dawn 1.35s .12s cubic-bezier(.2,.65,.2,1) both;
+}
+
+.importdoc-access-visual::after {
+  z-index: -1;
+  background:
+    linear-gradient(180deg, #05142991, transparent 37%, #05142950 59%, #051429f5 100%),
+    linear-gradient(105deg, #07182e8c, transparent 75%);
+  content: "";
+}
+
+.importdoc-access-sweep {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 -55%;
+  width: 52%;
+  background: linear-gradient(108deg, transparent 24%, #b1e6ff24 48%, #e2f8ff70 53%, #8bc6ff20 56%, transparent 74%);
+  pointer-events: none;
+  animation: importdoc-access-sweep 1.3s .2s ease-in-out both;
+}
+
+.importdoc-access-brand {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -.03em;
+}
+
+.importdoc-access-brand img {
+  border-radius: 10px;
+}
+
+.importdoc-access-intro {
+  display: grid;
+  gap: 1.5rem;
+  max-width: 34rem;
+}
+
+.importdoc-access-intro > p:last-child {
+  max-width: 26rem;
+  color: #dceafa;
+  font-size: clamp(1rem, 1.3vw, 1.15rem);
+  line-height: 1.65;
+  animation: importdoc-access-rise .65s .35s ease-out both;
+}
+
+.importdoc-access-headline {
+  display: grid;
+  font: 450 clamp(2.6rem, 4.1vw, 4.8rem) / 1.06 var(--font-home-heading);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+
+.importdoc-access-headline span {
+  animation: importdoc-access-rise .8s .13s cubic-bezier(.2,.65,.2,1) both;
+}
+
+.importdoc-access-headline span:last-child {
+  color: #b9dcff;
+  animation-delay: .23s;
+}
+
+.importdoc-access-panel {
+  display: grid;
+  place-items: center;
+  padding: clamp(1.5rem, 5.5vw, 5.25rem);
+  background: radial-gradient(ellipse at 95% 0%, #e6f2ff 0, transparent 54%), white;
+}
+
+.importdoc-access-inner {
+  width: min(100%, 25rem);
+  animation: importdoc-access-rise .65s .1s ease-out both;
+}
+
+.importdoc-access-inner h1 {
+  margin-bottom: .65rem;
+  font: 500 clamp(2.35rem, 3.9vw, 3.6rem) / 1.08 var(--font-home-heading);
+  letter-spacing: -.045em;
+}
+
+.importdoc-access-inner > p,
+.importdoc-access-contact > p {
+  color: var(--color-ink-48);
+  line-height: 1.55;
+}
+
+.importdoc-access-form {
+  display: grid;
+  gap: .65rem;
+  margin-block: 2rem;
+}
+
+.importdoc-access-form label {
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.importdoc-access-input {
+  display: flex;
+  border: 1px solid #a9bed9;
+  border-radius: 11px;
+  background: white;
+}
+
+.importdoc-access-input:focus-within {
+  border-color: var(--color-action-focus);
+  box-shadow: 0 0 0 3px #dcecff;
+}
+
+.importdoc-access-input input {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: .75rem .85rem;
+  font-size: 1rem;
+  background: transparent;
+  outline: none;
+}
+
+.importdoc-access-input button {
+  flex: none;
+  padding-inline: .8rem;
+  color: var(--color-action);
+  font-size: .85rem;
+  font-weight: 650;
+}
+
+.importdoc-access-submit {
+  min-height: 52px;
+  margin-top: .6rem;
+  border-radius: 11px;
+  background: var(--color-action);
+  color: white;
+  font-weight: 650;
+  transition: background-color .2s ease;
+}
+
+.importdoc-access-submit:hover:not(:disabled) { background: var(--color-tile-2); }
+.importdoc-access-submit:disabled { opacity: .55; }
+.importdoc-access-error { color: var(--color-critical); font-size: .9rem; }
+
+.importdoc-access-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem .65rem;
+  align-items: center;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--color-divider);
+  font-size: .94rem;
+}
+
+.importdoc-access-contact a {
+  color: var(--color-action);
+  font-weight: 650;
+  text-underline-offset: .2em;
+}
+
+.importdoc-access-contact a:hover,
+.importdoc-access-input button:hover { text-decoration: underline; }
+
+@keyframes importdoc-access-dawn {
+  from { opacity: 0; transform: scale(1.07); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes importdoc-access-sweep {
+  0% { opacity: 0; transform: translateX(0); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(305%); }
+}
+
+@keyframes importdoc-access-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 760px) {
+  .importdoc-access { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .importdoc-access-visual { gap: 2.65rem; padding: 1.25rem 1.5rem 1.6rem; }
+  .importdoc-access-brand { font-size: 1.1rem; }
+  .importdoc-access-brand img { width: 34px; height: 34px; }
+  .importdoc-access-headline { font-size: clamp(1.95rem, 7vw, 3rem); text-wrap: initial; }
+  .importdoc-access-intro { gap: .75rem; }
+  .importdoc-access-intro > p:last-child { font-size: .9rem; }
+  .importdoc-access-panel { place-items: start center; padding: 2rem 1.5rem 2.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .importdoc-access-photo-night, .importdoc-access-sweep { display: none; }
+  .importdoc-access-photo-dawn,
+  .importdoc-access-headline span,
+  .importdoc-access-intro > p:last-child,
+  .importdoc-access-inner { animation-name: none; }
+}

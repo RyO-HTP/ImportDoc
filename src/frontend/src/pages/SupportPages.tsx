@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { CONTACT_EMAIL } from "../contact";
 import createImage from "../assets/support/tao-lo-hang.png";
 import uploadImage from "../assets/support/tai-chung-tu.png";
 import reviewImage from "../assets/support/doc-gia-tri.png";
@@ -124,7 +125,7 @@ export function ContactPage() {
             <dl className="space-y-4">
               <div>
                 <dt className="type-caption-strong text-ink">Email</dt>
-                <dd className="mt-1"><a href="mailto:bestys0163@gmail.com" className="type-body break-all text-action underline">bestys0163@gmail.com</a></dd>
+                <dd className="mt-1"><a href={`mailto:${CONTACT_EMAIL}`} className="type-body break-all text-action underline">{CONTACT_EMAIL}</a></dd>
               </div>
               <div>
                 <dt className="type-caption-strong text-ink">Điện thoại</dt>
