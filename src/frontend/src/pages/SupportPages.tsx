@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { CONTACT_EMAIL } from "../contact";
+import { CONTACT_EMAIL, CONTACT_NAME, CONTACT_PHONE, CONTACT_PHONE_LINK } from "../contact";
 import createImage from "../assets/support/tao-lo-hang.png";
 import uploadImage from "../assets/support/tai-chung-tu.png";
 import reviewImage from "../assets/support/doc-gia-tri.png";
@@ -115,10 +115,10 @@ export function ContactPage() {
   return (
     <SupportLayout title="Liên hệ" otherPage={{ to: "/huong-dan", label: "Hướng dẫn sử dụng" }}>
       <div className="grid max-w-[850px] overflow-hidden rounded-lg border border-hairline sm:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
-        <img src={portrait} width={1086} height={1448} alt="Trần Đức Dũng tại lễ tốt nghiệp" className="block h-auto w-full" />
+        <img src={portrait} width={1086} height={1448} alt={`${CONTACT_NAME} tại lễ tốt nghiệp`} className="block h-auto w-full" />
         <div className="flex flex-col justify-center gap-6 p-6 sm:p-8">
           <div>
-            <h2 className="type-lead font-semibold text-ink">Trần Đức Dũng</h2>
+            <h2 className="type-lead font-semibold text-ink">{CONTACT_NAME}</h2>
             <p className="type-body mt-3 text-ink-80">Khi cần hỗ trợ, bạn có thể gửi mã lô hàng và mô tả bước đang gặp khó khăn.</p>
           </div>
           <address className="border-t border-divider pt-5 not-italic">
@@ -129,7 +129,7 @@ export function ContactPage() {
               </div>
               <div>
                 <dt className="type-caption-strong text-ink">Điện thoại</dt>
-                <dd className="mt-1"><a href="tel:+84334270863" className="type-body text-action underline">0334270863</a></dd>
+                <dd className="mt-1"><a href={CONTACT_PHONE_LINK} className="type-body text-action underline">{CONTACT_PHONE}</a></dd>
               </div>
             </dl>
           </address>
