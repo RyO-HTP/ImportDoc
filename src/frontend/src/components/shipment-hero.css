@@ -130,6 +130,7 @@
   text-align: center;
   text-shadow: 0 2px 7px #0a172c;
 }
+.shipment-hero-rail > .shipment-hero-pause { width: 32px; font-size: 14px; }
 .shipment-hero-search {
   position: absolute;
   left: 50%;
@@ -221,6 +222,7 @@
   .shipment-hero-rail > button { width: 33px; padding: 2px; }
   .shipment-hero-rail > button[aria-pressed="true"] { width: 45px; padding: 3px; outline-offset: 2px; }
   .shipment-hero-rail > span { font-size: .6875rem; white-space: nowrap; }
+  .shipment-hero-rail > .shipment-hero-pause { width: 29px; }
   .shipment-hero-description { bottom: 32%; width: 70%; }
   .shipment-hero-search { bottom: 6%; width: 92%; grid-template-columns: repeat(2, 1fr); border-radius: 17px; }
   .shipment-hero-search-field { grid-column: 1 / -1; padding-block: 6px; }
