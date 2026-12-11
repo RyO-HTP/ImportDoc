@@ -46,7 +46,7 @@ export default function ShipmentHero({
   onCreate: () => void;
 }) {
   const [scene, setScene] = useState({ active: 0, outgoing: null as number | null });
-  const [hasSelectedScene, setHasSelectedScene] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [reduced, setReduced] = useState(prefersReducedMotion);
 
   useEffect(() => {
@@ -57,7 +57,7 @@ export default function ShipmentHero({
   }, []);
 
   useEffect(() => {
-    if (hasSelectedScene || reduced) return;
+    if (paused || reduced) return;
     let timer: number | undefined;
     const schedule = () => {
       window.clearTimeout(timer);
@@ -73,10 +73,9 @@ export default function ShipmentHero({
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [scene.active, hasSelectedScene, reduced]);
+  }, [scene.active, paused, reduced]);
 
   function chooseScene(index: number) {
-    setHasSelectedScene(true);
     setScene((current) => current.active === index
       ? current
       : { active: index, outgoing: reduced ? null : current.active });
@@ -136,6 +135,16 @@ export default function ShipmentHero({
             </button>
           ))}
           <span>{phase.timeLabel}</span>
+          {!reduced ? (
+            <button
+              type="button"
+              className="shipment-hero-pause"
+              aria-label={paused ? "Phát chuyển cảnh" : "Tạm dừng chuyển cảnh"}
+              onClick={() => setPaused((value) => !value)}
+            >
+              {paused ? "▷" : "Ⅱ"}
+            </button>
+          ) : null}
         </div>
 
         <p className="shipment-hero-description">{phase.description}</p>
