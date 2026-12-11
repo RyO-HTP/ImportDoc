@@ -55,14 +55,14 @@
   display: grid;
   gap: .02em;
   margin: 0;
-  font-family: var(--font-editorial);
+  font-family: var(--font-home-heading);
   font-size: clamp(4rem, 7.6vw, 6.875rem);
-  font-weight: 600;
-  line-height: 1.03;
-  letter-spacing: -.045em;
+  font-weight: 450;
+  line-height: 1.07;
+  letter-spacing: -.033em;
+  color: var(--color-canvas);
   text-shadow: 0 12px 60px #06132970;
 }
-.shipment-hero-title span:last-child { color: var(--color-action-dark); }
 
 .shipment-hero-mist {
   position: absolute;
@@ -195,11 +195,11 @@
   scroll-margin-top: 18px;
 }
 .shipment-list-section h1 {
-  font-family: var(--font-editorial);
+  font-family: var(--font-home-heading);
   font-size: clamp(1.875rem, 3.4vw, 3rem);
   line-height: 1.17;
-  letter-spacing: -.04em;
-  font-weight: 600;
+  letter-spacing: -.027em;
+  font-weight: 500;
   text-wrap: balance;
 }
 
