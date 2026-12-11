@@ -1,22 +1,28 @@
 import { useEffect, useState, type FormEvent } from "react";
-import port from "../assets/logistics/port.jpg";
-import warehouse from "../assets/logistics/warehouse.jpg";
-import road from "../assets/logistics/road.jpg";
+import port from "../assets/logistics/port-dawn.jpg";
+import warehouse from "../assets/logistics/warehouse-noon.jpg";
+import road from "../assets/logistics/road-night.jpg";
 
 const scenes = [
   {
+    period: "dawn",
+    timeLabel: "Buổi sáng",
     label: "Quản lý lô hàng",
     title: ["Quản lý", "lô hàng"],
     image: port,
     description: "Theo dõi hồ sơ nhập khẩu từ lúc nhận chứng từ đến khi xuất tờ khai.",
   },
   {
+    period: "noon",
+    timeLabel: "Buổi trưa",
     label: "Rà soát chứng từ",
     title: ["Rà soát", "chứng từ"],
     image: warehouse,
     description: "Đọc chứng từ, kiểm tra dữ liệu trích xuất và xem hồ sơ còn thiếu gì.",
   },
   {
+    period: "night",
+    timeLabel: "Buổi tối",
     label: "Xuất Excel",
     title: ["Sẵn sàng", "xuất Excel"],
     image: road,
@@ -86,13 +92,14 @@ export default function ShipmentHero({
   return (
     <section className="shipment-hero" aria-label="Quản lý chứng từ nhập khẩu">
       <div className="shipment-hero-scenes" aria-hidden="true">
-        {scenes.map(({ image, title, label }, index) => {
+        {scenes.map(({ image, title, period }, index) => {
           const isCurrent = scene.active === index;
           const isVisible = isCurrent || (animating && scene.outgoing === index);
           return (
             <div
-              key={label}
+              key={period}
               className="shipment-hero-scene"
+              data-period={period}
               data-current={isCurrent || undefined}
               data-wipe={(isCurrent && animating) || undefined}
               hidden={!isVisible}
@@ -115,12 +122,19 @@ export default function ShipmentHero({
 
       <div className="shipment-hero-inner">
         <div className="shipment-hero-rail" aria-label="Góc nhìn logistics" role="group">
-          {scenes.map(({ image, label }, index) => (
-            <button type="button" key={label} aria-label={label} aria-pressed={index === scene.active} onClick={() => chooseScene(index)}>
+          {scenes.map(({ image, label, timeLabel, period }, index) => (
+            <button
+              type="button"
+              key={period}
+              aria-label={`${timeLabel} – ${label}`}
+              title={timeLabel}
+              aria-pressed={index === scene.active}
+              onClick={() => chooseScene(index)}
+            >
               <img src={image} alt="" />
             </button>
           ))}
-          <span>{phase.label}</span>
+          <span>{phase.timeLabel}</span>
           {!reduced ? (
             <button
               type="button"
