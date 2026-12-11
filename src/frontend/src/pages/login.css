@@ -77,13 +77,6 @@
 
 .importdoc-access-brand img { border-radius: 9px; }
 
-.importdoc-access-visual-footer {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
 .importdoc-access-intro {
   display: grid;
   gap: 1.25rem;
@@ -130,7 +123,6 @@
   animation-delay: .26s;
 }
 
-.importdoc-access-playback,
 .importdoc-access-dialog-close {
   display: grid;
   flex-shrink: 0;
@@ -139,28 +131,6 @@
   height: 44px;
   border-radius: 50%;
   transition: background .2s ease, border-color .2s ease;
-}
-
-.importdoc-access-playback {
-  border: 1px solid #e2f1ff79;
-  background: #0b2039c7;
-}
-
-.importdoc-access-playback:hover { background: #174371; }
-
-.importdoc-icon-pause {
-  width: 12px;
-  height: 13px;
-  border-inline: 3px solid currentColor;
-  border-radius: 1px;
-}
-
-.importdoc-icon-play {
-  width: 0;
-  height: 0;
-  margin-left: 2px;
-  border-block: 7px solid transparent;
-  border-left: 11px solid currentColor;
 }
 
 .importdoc-access-panel {
@@ -326,8 +296,6 @@
   outline: 2px solid #216bcc;
   outline-offset: 3px;
 }
-
-.importdoc-access .importdoc-access-playback:focus-visible { outline-color: #a6deff; }
 
 .importdoc-access-dialog {
   position: fixed;
