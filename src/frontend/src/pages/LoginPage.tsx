@@ -10,9 +10,7 @@ import portrait from "../assets/support/tran-duc-dung.jpg";
 const accessEmail = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Xin cấp quyền sử dụng ImportDoc AI")}`;
 
 function PortScene() {
-  const video = useRef<HTMLVideoElement>(null);
   const [allowMotion, setAllowMotion] = useState(false);
-  const [playing, setPlaying] = useState(false);
   const [hasFrame, setHasFrame] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -20,32 +18,18 @@ function PortScene() {
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
     function updateMotion() {
       setAllowMotion(!preference.matches);
-      if (preference.matches) {
-        setHasFrame(false);
-        setPlaying(false);
-      }
+      if (preference.matches) setHasFrame(false);
     }
     updateMotion();
     preference.addEventListener("change", updateMotion);
     return () => preference.removeEventListener("change", updateMotion);
   }, []);
 
-  function togglePlayback() {
-    const player = video.current;
-    if (!player) return;
-    if (player.paused) {
-      void player.play().catch(() => setPlaying(false));
-    } else {
-      player.pause();
-    }
-  }
-
   return (
     <section className="importdoc-access-visual" aria-label="ImportDoc AI">
       <img className="importdoc-access-media" src={portPoster} alt="" fetchPriority="high" />
       {allowMotion && !failed && (
         <video
-          ref={video}
           className="importdoc-access-media importdoc-access-video"
           data-show={hasFrame}
           aria-hidden="true"
@@ -55,8 +39,7 @@ function PortScene() {
           loop
           preload="none"
           src={portVideo}
-          onPlaying={() => { setHasFrame(true); setPlaying(true); }}
-          onPause={() => setPlaying(false)}
+          onPlaying={() => setHasFrame(true)}
           onError={() => setFailed(true)}
         />
       )}
@@ -65,25 +48,12 @@ function PortScene() {
         <img src="/importdoc-mark.png" alt="" width="42" height="42" />
         <span>ImportDoc AI</span>
       </div>
-      <div className="importdoc-access-visual-footer">
-        <div className="importdoc-access-intro">
-          <p className="importdoc-access-headline">
-            <span>Chứng từ nhập khẩu,</span>
-            <span>quản lý theo từng lô.</span>
-          </p>
-          <p>Trích xuất dữ liệu, đối chiếu chứng từ và xuất Excel trong cùng một nơi.</p>
-        </div>
-        {allowMotion && !failed && (
-          <button
-            type="button"
-            className="importdoc-access-playback"
-            aria-label={playing ? "Tạm dừng video nền" : "Phát video nền"}
-            title={playing ? "Tạm dừng video nền" : "Phát video nền"}
-            onClick={togglePlayback}
-          >
-            <span className={playing ? "importdoc-icon-pause" : "importdoc-icon-play"} aria-hidden="true" />
-          </button>
-        )}
+      <div className="importdoc-access-intro">
+        <p className="importdoc-access-headline">
+          <span>Chứng từ nhập khẩu,</span>
+          <span>quản lý theo từng lô.</span>
+        </p>
+        <p>Trích xuất dữ liệu, đối chiếu chứng từ và xuất Excel trong cùng một nơi.</p>
       </div>
     </section>
   );
