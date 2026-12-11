@@ -19,6 +19,16 @@ import type {
 const BASE = "/api/v1";
 export const SESSION_EXPIRED_EVENT = "importdoc:session-expired";
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export interface AccessSession {
   required: boolean;
   configured: boolean;
@@ -41,7 +51,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* keep default */
     }
-    throw new Error(message);
+    throw new ApiError(res.status, message);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

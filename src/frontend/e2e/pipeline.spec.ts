@@ -31,6 +31,26 @@ async function processSampleDocument(page: Page): Promise<void> {
 }
 
 test.describe("upload and processing", () => {
+  test("opens the dashboard after signing in from a missing shipment's processing link", async ({ page }) => {
+    await page.route("**/api/v1/access/session", (route) =>
+      route.fulfill({ json: { required: true, configured: true, authenticated: false } }),
+    );
+    await page.route("**/api/v1/access/login", (route) =>
+      route.fulfill({ json: { authenticated: true } }),
+    );
+    await page.route(/\/api\/v1\/shipments\/999999999(?:\/progress)?$/, (route) =>
+      route.fulfill({ status: 404, json: { detail: "Không tìm thấy lô hàng" } }),
+    );
+
+    await page.goto("/shipments/999999999/processing");
+    await page.getByLabel("Mã truy cập").fill("test-access-code");
+    await page.getByRole("button", { name: "Vào ImportDoc" }).click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("region", { name: "Quản lý chứng từ nhập khẩu" })).toBeVisible();
+    await expect(page.getByRole("progressbar")).toHaveCount(0);
+  });
+
   test("uploads, shows processing progress and opens the review page", async ({ page }) => {
     await createShipment(page, shipmentCode());
 
