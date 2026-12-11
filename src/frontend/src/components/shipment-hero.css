@@ -47,16 +47,16 @@
 .shipment-hero-title {
   position: absolute;
   z-index: 1;
-  top: 22%;
+  top: 24%;
   left: var(--hero-gutter);
   display: grid;
-  gap: .07em;
+  gap: .02em;
   margin: 0;
-  font-size: clamp(72px, 9vw, 137px);
-  font-weight: 800;
-  line-height: .96;
-  letter-spacing: -.069em;
-  text-transform: uppercase;
+  font-family: var(--font-editorial);
+  font-size: clamp(4rem, 7.6vw, 6.875rem);
+  font-weight: 600;
+  line-height: 1.03;
+  letter-spacing: -.045em;
   text-shadow: 0 12px 70px #351d1c3b;
 }
 .shipment-hero-title span:last-child { color: #ffe0c7; }
@@ -78,11 +78,11 @@
   position: absolute;
   left: var(--hero-gutter);
   bottom: 25%;
-  width: min(560px, 64%);
+  width: min(32rem, 64%);
   margin: 0;
-  font-size: clamp(16px, 1.6vw, 22px);
-  font-weight: 520;
-  line-height: 1.52;
+  font-size: clamp(1rem, 1.35vw, 1.1875rem);
+  font-weight: 500;
+  line-height: 1.6;
   text-wrap: pretty;
   text-shadow: 0 2px 14px #1d110ff0, 0 2px 7px #1d110fe0;
 }
@@ -120,8 +120,9 @@
   display: block;
 }
 .shipment-hero-rail > span {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.4;
   text-align: center;
   text-shadow: 0 2px 7px #2b1917;
 }
@@ -148,8 +149,9 @@
   gap: 3px;
   padding: 8px 13px;
   color: var(--color-ink-48);
-  font-size: 13px;
-  font-weight: 680;
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .shipment-hero-search-field input {
   width: 100%;
@@ -158,8 +160,9 @@
   border: 0;
   color: var(--color-ink);
   background: none;
-  font-size: 16px;
-  font-weight: 570;
+  font-size: 1rem;
+  font-weight: 450;
+  line-height: 1.45;
 }
 .shipment-hero-search-field input::placeholder { color: var(--color-ink-48); }
 .shipment-hero-search > button {
@@ -167,8 +170,9 @@
   padding: 9px 20px;
   border: 1px solid #d8b9a6;
   border-radius: 14px;
-  font-size: 15px;
-  font-weight: 690;
+  font-size: .9375rem;
+  font-weight: 650;
+  line-height: 1.35;
 }
 .shipment-hero-find { background: #f5e5da; color: #37241b; }
 .shipment-hero-find:hover { background: #edd4c5; }
@@ -180,10 +184,12 @@
   scroll-margin-top: 18px;
 }
 .shipment-list-section h1 {
-  font-size: clamp(32px, 4vw, 57px);
-  line-height: 1.08;
-  letter-spacing: -.062em;
-  font-weight: 755;
+  font-family: var(--font-editorial);
+  font-size: clamp(1.875rem, 3.4vw, 3rem);
+  line-height: 1.17;
+  letter-spacing: -.04em;
+  font-weight: 600;
+  text-wrap: balance;
 }
 
 @keyframes shipment-wipe { to { --shipment-wipe-front: 132%; } }
@@ -195,11 +201,11 @@
 }
 
 @media (max-width: 850px) {
-  .shipment-hero-title { font-size: clamp(50px, 10vw, 96px); }
+  .shipment-hero-title { font-size: clamp(3.125rem, 8.8vw, 4.875rem); }
 }
 @media (max-width: 560px) {
   .shipment-hero { min-height: 610px; height: 87svh; }
-  .shipment-hero-title { top: 22%; font-size: clamp(42px, 10.7vw, 60px); }
+  .shipment-hero-title { top: 22%; font-size: clamp(2.625rem, 11.5vw, 3.75rem); }
   .shipment-hero-scene > img { object-position: 60% 50%; }
   .shipment-hero-rail { top: 46%; gap: 8px; width: 52px; }
   .shipment-hero-rail > button { width: 33px; padding: 2px; }

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./assets/logistics/inter.css";
+@import "./assets/logistics/lora.css";
 @import "./components/shipment-hero.css";
 
 @theme {
@@ -102,6 +103,7 @@
 
   --font-display: "Inter", "SF Pro Display", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-sans: "Inter", "SF Pro Text", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-editorial: "Lora", Georgia, "Times New Roman", serif;
 }
 
 .importdoc-nav {
@@ -113,7 +115,7 @@
 .importdoc-nav-on-hero {
   position: absolute;
   inset: 0 0 auto;
-  background: transparent;
+  background: linear-gradient(180deg, #302024dc, #302024ad);
 }
 .importdoc-nav-inner {
   display: grid;
@@ -135,9 +137,10 @@
   gap: 10px;
   width: fit-content;
   align-items: center;
-  font-size: 21px;
-  font-weight: 770;
-  letter-spacing: -.058em;
+  font-size: clamp(1.0625rem, 1.6vw, 1.3125rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.035em;
   white-space: nowrap;
 }
 .importdoc-brand-mark {
@@ -157,19 +160,26 @@
 }
 .importdoc-nav-links {
   display: flex;
-  gap: clamp(16px, 2.6vw, 40px);
-  font-size: 14px;
-  font-weight: 620;
+  gap: clamp(16px, 2.2vw, 36px);
+  font-size: clamp(1rem, 1.25vw, 1.0625rem);
+  font-weight: 650;
+  line-height: 1.4;
   white-space: nowrap;
+}
+.importdoc-nav-links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
 }
 .importdoc-nav-cta, .importdoc-nav-menu summary {
   justify-self: end;
   padding: 9px 15px;
-  border: 1px solid #fff0db82;
+  border: 1px solid #fff0dbaa;
   border-radius: 999px;
-  background: #25191542;
-  font-size: 14px;
-  font-weight: 660;
+  background: #25191566;
+  font-size: .9375rem;
+  font-weight: 650;
+  line-height: 1.4;
   white-space: nowrap;
 }
 .importdoc-nav-menu { display: none; }
@@ -181,16 +191,21 @@
   right: 0;
   display: grid;
   gap: 2px;
-  min-width: 145px;
+  width: max-content;
+  min-width: 176px;
   padding: 6px;
   border-radius: 12px;
   background: #fff7ee;
   color: var(--color-ink);
+  font-size: 1rem;
+  font-weight: 600;
   box-shadow: 0 12px 30px #27180f4f;
 }
-.importdoc-nav-menu ul a { display: block; padding: 9px 11px; border-radius: 7px; }
+.importdoc-nav-menu ul a { display: block; min-height: 44px; padding: 10px 12px; border-radius: 7px; }
 .importdoc-nav-menu ul a:hover { background: var(--color-parchment); }
-@media (max-width: 740px) {
+.importdoc-nav :is(a, summary):focus-visible { outline-color: #ffd1b5; }
+.importdoc-nav-menu ul a:focus-visible { outline-color: var(--color-action-focus); }
+@media (max-width: 880px) {
   .importdoc-nav-inner, .importdoc-nav-on-hero .importdoc-nav-inner {
     grid-template-columns: 1fr auto;
     min-height: 66px;
