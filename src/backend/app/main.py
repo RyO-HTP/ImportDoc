@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -25,6 +26,7 @@ from .services.export_excel import (
 from .services.export_tokhai import TOKHAI_TEMPLATE_VERSION
 from .services.ingest import parse_document
 from .services.llm import LLMClient
+from .services.shipment_archive import restore_configured_shipment
 from .services.template_preview import build_template_preview
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -48,6 +50,7 @@ def create_app(settings=None) -> FastAPI:
     async def lifespan(app: FastAPI):
         init_engine(settings)
         await create_all()
+        await asyncio.to_thread(restore_configured_shipment, settings)
         init_state(settings, llm, _noop_runner())
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         (settings.data_dir / "files").mkdir(exist_ok=True)

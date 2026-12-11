@@ -13,14 +13,14 @@ ENV PYTHONUNBUFFERED=1 \
     DATABASE_URL=sqlite+aiosqlite:////app/data/app.db
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends nginx supervisor openssl curl libgl1 libglib2.0-0 tesseract-ocr tesseract-ocr-eng \
+ && apt-get install -y --no-install-recommends nginx supervisor openssl curl git openssh-client libgl1 libglib2.0-0 tesseract-ocr tesseract-ocr-eng \
  && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default \
  && mkdir -p /usr/share/nginx/html /app/data/storage \
  && chown -R www-data:www-data /app/data
 
 WORKDIR /app/src/backend
 COPY src/backend/pyproject.toml ./
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir '.[archive]'
 COPY src/backend/app ./app
 COPY --from=frontend /build/dist /usr/share/nginx/html
 COPY docker/nginx.conf /etc/importdoc-nginx.conf

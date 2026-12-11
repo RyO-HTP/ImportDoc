@@ -9,6 +9,11 @@ if [ "${1:-}" = worker ]; then
 fi
 
 : "${BIOTURING_API_KEY:?Set BIOTURING_API_KEY in Render}"
+if [ -f /etc/secrets/importdoc-archive.json ]; then
+    install -d -m 0700 -o www-data -g www-data /run/importdoc
+    install -m 0400 -o www-data -g www-data /etc/secrets/importdoc-archive.json /run/importdoc/importdoc-archive.json
+fi
+
 # The first Render deployment pinned the shared worker limit to one.
 export MAX_PARALLEL_DOCUMENTS="${RENDER_MAX_PARALLEL_DOCUMENTS:-2}"
 export LLM_REQUEST_TIMEOUT_SECONDS="${LLM_REQUEST_TIMEOUT_SECONDS:-100}"
