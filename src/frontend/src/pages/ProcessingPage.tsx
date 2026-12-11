@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { api, ApiError } from "../api/client";
 import type { DocumentSummary, JobProgress } from "../api/types";
 import {
   Button,
@@ -19,6 +19,14 @@ import {
 import type { Tone } from "../components/ui";
 
 const POLL_MS = 1500;
+
+function isMissingShipment(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+function retryShipment(failureCount: number, error: Error): boolean {
+  return failureCount < 1 && !isMissingShipment(error);
+}
 
 const STAGE_LABEL: Record<string, string> = {
   PARSING: "Đọc tệp",
@@ -129,7 +137,9 @@ export default function ProcessingPage() {
     queryKey: ["progress", shipmentId],
     queryFn: () => api.getProgress(shipmentId),
     enabled: validId,
+    retry: retryShipment,
     refetchInterval: (query) => {
+      if (isMissingShipment(query.state.error)) return false;
       const job = query.state.data?.job;
       if (!job) return POLL_MS;
       return job.status === "PENDING" || job.status === "RUNNING" ? POLL_MS : false;
@@ -140,6 +150,7 @@ export default function ProcessingPage() {
     queryKey: ["shipment", shipmentId],
     queryFn: () => api.getShipment(shipmentId),
     enabled: validId,
+    retry: retryShipment,
     refetchInterval: (query) => {
       const job = progressQuery.data?.job;
       const running = !job || job.status === "PENDING" || job.status === "RUNNING";
@@ -148,13 +159,14 @@ export default function ProcessingPage() {
   });
 
   const job = progressQuery.data?.job ?? null;
+  const hasShipment = shipmentQuery.isSuccess;
   const documents = shipmentQuery.data?.documents ?? [];
   const isRunning = job?.status === "PENDING" || job?.status === "RUNNING" || !job;
   const failed = job?.status === "FAILED";
   const hasErrors = failed || (job?.status === "DONE" && Boolean(job.error));
 
   useEffect(() => {
-    if (job?.status !== "DONE" || navigatedRef.current) return;
+    if (!hasShipment || job?.status !== "DONE" || navigatedRef.current) return;
     navigatedRef.current = true;
     void queryClient.invalidateQueries({ queryKey: ["extractions", shipmentId] });
     void queryClient.invalidateQueries({ queryKey: ["shipment", shipmentId] });
@@ -163,7 +175,7 @@ export default function ProcessingPage() {
     void queryClient.invalidateQueries({ queryKey: ["template-preview", shipmentId] });
     void queryClient.invalidateQueries({ queryKey: ["consistency", shipmentId] });
     if (!job.error) navigate(`/shipments/${shipmentId}/review`, { replace: true });
-  }, [job?.status, job?.error, shipmentId, navigate, queryClient]);
+  }, [hasShipment, job?.status, job?.error, shipmentId, navigate, queryClient]);
 
   async function handleRestart() {
     setRestarted(true);
@@ -195,19 +207,37 @@ export default function ProcessingPage() {
     );
   }
 
-  if (progressQuery.isError) {
+  if (isMissingShipment(shipmentQuery.error) || isMissingShipment(progressQuery.error)) {
+    return <Navigate to="/" replace />;
+  }
+
+  const loadError = shipmentQuery.error ?? progressQuery.error;
+  if (loadError) {
     return (
       <Section tone="light">
         <Container width="content">
           <Callout tone="critical" title="Không đọc được tiến độ xử lý">
-            {progressQuery.error.message}
+            <p>{loadError.message}</p>
+            <div className="mt-4">
+              <ButtonLink to="/" variant="secondary">Về danh sách lô hàng</ButtonLink>
+            </div>
           </Callout>
         </Container>
       </Section>
     );
   }
 
-  if (!progressQuery.isPending && !job) {
+  if (progressQuery.isPending || shipmentQuery.isPending) {
+    return (
+      <Section tone="light">
+        <Container width="content">
+          <Spinner label="Đang tải tiến độ xử lý…" />
+        </Container>
+      </Section>
+    );
+  }
+
+  if (!job) {
     return (
       <Section tone="light">
         <Container width="content">
@@ -236,7 +266,7 @@ export default function ProcessingPage() {
     (doc) =>
       !busyIds.has(doc.id) && doc.status !== "EXTRACTED" && doc.status !== "FAILED" && !doc.error,
   );
-  const finalizing = progress?.current_stage === progress?.final_stage;
+  const finalizing = progress !== null && progress.current_stage === progress.final_stage;
   const currentStageIndex = finalizing ? progress?.stages.length ?? 0 : 0;
 
   const header = (
@@ -312,11 +342,7 @@ export default function ProcessingPage() {
         </section>}
 
         <h2 className="type-lead mb-4 text-ink">Chứng từ trong lô</h2>
-        {shipmentQuery.isPending ? (
-          <div className={`${CARD} flex items-center justify-center px-6 py-16`}>
-            <Spinner />
-          </div>
-        ) : documents.length === 0 ? (
+        {documents.length === 0 ? (
           <EmptyState title="Chưa có chứng từ" description="Lô hàng này không còn chứng từ nào để xử lý." />
         ) : (
           <ul className={`${CARD} list-none p-0`}>
