@@ -13,6 +13,7 @@ export default function App() {
     <Shell>
       <Routes>
         <Route path="/" element={<ShipmentsPage />} />
+        <Route path="/logistics-travel-booking.html" element={<Navigate to="/" replace />} />
         <Route path="/huong-dan" element={<UserGuidePage />} />
         <Route path="/cau-hoi" element={<PolicyPage kind="faq" />} />
         <Route path="/quyen-rieng-tu" element={<PolicyPage kind="privacy" />} />

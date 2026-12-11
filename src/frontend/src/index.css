@@ -1,25 +1,26 @@
 @import "tailwindcss";
+@import "./assets/logistics/inter.css";
+@import "./components/shipment-hero.css";
 
 @theme {
-  /* Colors — design.md tokens only */
-  --color-action: #0066cc;
-  --color-action-focus: #0071e3;
-  --color-action-dark: #2997ff;
-  --color-ink: #1d1d1f;
-  --color-ink-80: #333333;
-  --color-ink-48: #7a7a7a;
-  --color-body-on-dark: #ffffff;
-  --color-body-muted: #cccccc;
-  --color-canvas: #ffffff;
-  --color-parchment: #f5f5f7;
-  --color-pearl: #fafafc;
-  --color-hairline: #e0e0e0;
-  --color-divider: #f0f0f0;
-  --color-tile: #272729;
-  --color-tile-2: #2a2a2c;
-  --color-tile-3: #252527;
+  --color-action: #89432b;
+  --color-action-focus: #a24e30;
+  --color-action-dark: #ffd1b5;
+  --color-ink: #241e1a;
+  --color-ink-80: #473b33;
+  --color-ink-48: #6b594d;
+  --color-body-on-dark: #fff9f2;
+  --color-body-muted: #decec2;
+  --color-canvas: #fffaf5;
+  --color-parchment: #f6e8db;
+  --color-pearl: #fdf3eb;
+  --color-hairline: #decbbf;
+  --color-divider: #edded3;
+  --color-tile: #352923;
+  --color-tile-2: #44332a;
+  --color-tile-3: #2c231e;
   --color-black: #000000;
-  --color-chip: #d2d2d7;
+  --color-chip: #d6b8a6;
 
   /* Localized status guardrails — pills/alerts only, never buttons or fills */
   --color-critical: #b3261e;
@@ -99,9 +100,103 @@
   /* Elevation — exactly one shadow, product imagery only */
   --shadow-product: 0 3px 5px 30px rgba(0, 0, 0, 0.22);
 
-  /* Fonts — SF Pro first, Inter substitute on non-Apple platforms */
-  --font-display: "SF Pro Display", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "SF Pro Text", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Inter", "SF Pro Display", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", "SF Pro Text", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.importdoc-nav {
+  position: relative;
+  z-index: 20;
+  background: #342722;
+  color: #fff9f2;
+}
+.importdoc-nav-on-hero {
+  position: absolute;
+  inset: 0 0 auto;
+  background: transparent;
+}
+.importdoc-nav-inner {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 18px;
+  width: min(90%, 1430px);
+  min-height: 70px;
+  margin-inline: auto;
+}
+.importdoc-nav-on-hero .importdoc-nav-inner {
+  min-height: 82px;
+  border-bottom: 1px solid #fff6eb52;
+}
+.importdoc-nav a { color: inherit; }
+.importdoc-nav a:hover { text-decoration: underline; text-underline-offset: .25em; }
+.importdoc-brand {
+  display: inline-flex;
+  gap: 10px;
+  width: fit-content;
+  align-items: center;
+  font-size: 21px;
+  font-weight: 770;
+  letter-spacing: -.058em;
+  white-space: nowrap;
+}
+.importdoc-brand-mark {
+  display: grid;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff0dd;
+}
+.importdoc-brand-mark::after {
+  width: 16px;
+  height: 12px;
+  background: #564038;
+  clip-path: polygon(0 50%, 84% 0, 100% 34%, 40% 68%, 26% 100%);
+  content: "";
+}
+.importdoc-nav-links {
+  display: flex;
+  gap: clamp(16px, 2.6vw, 40px);
+  font-size: 14px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.importdoc-nav-cta, .importdoc-nav-menu summary {
+  justify-self: end;
+  padding: 9px 15px;
+  border: 1px solid #fff0db82;
+  border-radius: 999px;
+  background: #25191542;
+  font-size: 14px;
+  font-weight: 660;
+  white-space: nowrap;
+}
+.importdoc-nav-menu { display: none; }
+.importdoc-nav-menu summary { cursor: pointer; list-style: none; }
+.importdoc-nav-menu summary::-webkit-details-marker { display: none; }
+.importdoc-nav-menu ul {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 145px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #fff7ee;
+  color: var(--color-ink);
+  box-shadow: 0 12px 30px #27180f4f;
+}
+.importdoc-nav-menu ul a { display: block; padding: 9px 11px; border-radius: 7px; }
+.importdoc-nav-menu ul a:hover { background: var(--color-parchment); }
+@media (max-width: 740px) {
+  .importdoc-nav-inner, .importdoc-nav-on-hero .importdoc-nav-inner {
+    grid-template-columns: 1fr auto;
+    min-height: 66px;
+  }
+  .importdoc-nav-links, .importdoc-nav-cta { display: none; }
+  .importdoc-nav-menu { position: relative; display: block; }
 }
 
 @layer base {
