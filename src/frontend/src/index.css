@@ -4,24 +4,24 @@
 @import "./components/shipment-hero.css";
 
 @theme {
-  --color-action: #89432b;
-  --color-action-focus: #a24e30;
-  --color-action-dark: #ffd1b5;
-  --color-ink: #241e1a;
-  --color-ink-80: #473b33;
-  --color-ink-48: #6b594d;
-  --color-body-on-dark: #fff9f2;
-  --color-body-muted: #decec2;
-  --color-canvas: #fffaf5;
-  --color-parchment: #f6e8db;
-  --color-pearl: #fdf3eb;
-  --color-hairline: #decbbf;
-  --color-divider: #edded3;
-  --color-tile: #352923;
-  --color-tile-2: #44332a;
-  --color-tile-3: #2c231e;
+  --color-action: #1454b4;
+  --color-action-focus: #2469cc;
+  --color-action-dark: #b9dcff;
+  --color-ink: #0c111b;
+  --color-ink-80: #29374c;
+  --color-ink-48: #4e627a;
+  --color-body-on-dark: #f5f9ff;
+  --color-body-muted: #c1d6ed;
+  --color-canvas: #ffffff;
+  --color-parchment: #edf5ff;
+  --color-pearl: #f7faff;
+  --color-hairline: #c9dbef;
+  --color-divider: #e0ebf8;
+  --color-tile: #142b50;
+  --color-tile-2: #1d3963;
+  --color-tile-3: #0a172c;
   --color-black: #000000;
-  --color-chip: #d6b8a6;
+  --color-chip: #bed9f7;
 
   /* Localized status guardrails — pills/alerts only, never buttons or fills */
   --color-critical: #b3261e;
@@ -109,13 +109,13 @@
 .importdoc-nav {
   position: relative;
   z-index: 20;
-  background: #342722;
-  color: #fff9f2;
+  background: var(--color-tile-3);
+  color: var(--color-body-on-dark);
 }
 .importdoc-nav-on-hero {
   position: absolute;
   inset: 0 0 auto;
-  background: linear-gradient(180deg, #302024dc, #302024ad);
+  background: linear-gradient(180deg, #0a172ce8, #0a172cbc);
 }
 .importdoc-nav-inner {
   display: grid;
@@ -128,7 +128,7 @@
 }
 .importdoc-nav-on-hero .importdoc-nav-inner {
   min-height: 82px;
-  border-bottom: 1px solid #fff6eb52;
+  border-bottom: 1px solid #cfe7ff52;
 }
 .importdoc-nav a { color: inherit; }
 .importdoc-nav a:hover { text-decoration: underline; text-underline-offset: .25em; }
@@ -149,12 +149,12 @@
   height: 27px;
   place-items: center;
   border-radius: 50%;
-  background: #fff0dd;
+  background: var(--color-action-dark);
 }
 .importdoc-brand-mark::after {
   width: 16px;
   height: 12px;
-  background: #564038;
+  background: var(--color-tile-3);
   clip-path: polygon(0 50%, 84% 0, 100% 34%, 40% 68%, 26% 100%);
   content: "";
 }
@@ -174,9 +174,9 @@
 .importdoc-nav-cta, .importdoc-nav-menu summary {
   justify-self: end;
   padding: 9px 15px;
-  border: 1px solid #fff0dbaa;
+  border: 1px solid #cfe7ffaa;
   border-radius: 999px;
-  background: #25191566;
+  background: #0a172c66;
   font-size: .9375rem;
   font-weight: 650;
   line-height: 1.4;
@@ -195,15 +195,15 @@
   min-width: 176px;
   padding: 6px;
   border-radius: 12px;
-  background: #fff7ee;
+  background: var(--color-canvas);
   color: var(--color-ink);
   font-size: 1rem;
   font-weight: 600;
-  box-shadow: 0 12px 30px #27180f4f;
+  box-shadow: 0 12px 30px #0a172c4f;
 }
 .importdoc-nav-menu ul a { display: block; min-height: 44px; padding: 10px 12px; border-radius: 7px; }
 .importdoc-nav-menu ul a:hover { background: var(--color-parchment); }
-.importdoc-nav :is(a, summary):focus-visible { outline-color: #ffd1b5; }
+.importdoc-nav :is(a, summary):focus-visible { outline-color: var(--color-action-dark); }
 .importdoc-nav-menu ul a:focus-visible { outline-color: var(--color-action-focus); }
 @media (max-width: 880px) {
   .importdoc-nav-inner, .importdoc-nav-on-hero .importdoc-nav-inner {
