@@ -31,17 +31,14 @@
   height: 100%;
   object-fit: cover;
   object-position: 50% 48%;
-  transform: scale(1.025);
-}
-.shipment-hero-scene[data-current] > img {
-  animation: shipment-photo-drift 10s linear both;
+  filter: contrast(1.12) saturate(1.05);
 }
 .shipment-hero-scene::after {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, #2f20295c, transparent 23%, transparent 68%, var(--color-parchment)),
-    linear-gradient(90deg, #20171868, #21161823 52%, transparent 80%);
+    linear-gradient(180deg, #2f202930, transparent 20%, transparent 82%, var(--color-parchment)),
+    linear-gradient(90deg, #20171865, #21161832 30%, transparent 66%);
   content: "";
 }
 .shipment-hero-title {
@@ -193,7 +190,6 @@
 }
 
 @keyframes shipment-wipe { to { --shipment-wipe-front: 132%; } }
-@keyframes shipment-photo-drift { to { transform: scale(1.075) translate(-.5%, .6%); } }
 @keyframes shipment-mist {
   0% { left: 111%; opacity: 0; }
   48% { opacity: .78; }
