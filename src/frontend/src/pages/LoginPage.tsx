@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { APP_NAME } from "../brand";
 import { CONTACT_EMAIL, CONTACT_NAME, CONTACT_PHONE, CONTACT_PHONE_LINK } from "../contact";
 // Port footage by willy one, used under the Pexels License.
 import portPoster from "../assets/logistics/access-port.jpg";
 import portVideo from "../assets/logistics/access-port.mp4";
 import portrait from "../assets/support/tran-duc-dung.jpg";
 
-const accessEmail = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent("Xin cấp quyền sử dụng ImportDoc AI")}`;
+const accessEmail = `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`Xin cấp quyền sử dụng ${APP_NAME}`)}`;
 
 function PortScene() {
   const [allowMotion, setAllowMotion] = useState(false);
@@ -26,7 +27,7 @@ function PortScene() {
   }, []);
 
   return (
-    <section className="importdoc-access-visual" aria-label="ImportDoc AI">
+    <section className="importdoc-access-visual" aria-label={APP_NAME}>
       <img className="importdoc-access-media" src={portPoster} alt="" fetchPriority="high" />
       {allowMotion && !failed && (
         <video
@@ -46,7 +47,7 @@ function PortScene() {
       <div className="importdoc-access-sweep" aria-hidden="true" />
       <div className="importdoc-access-brand">
         <img src="/importdoc-mark.png" alt="" width="42" height="42" />
-        <span>ImportDoc AI</span>
+        <span>{APP_NAME}</span>
       </div>
       <div className="importdoc-access-intro">
         <p className="importdoc-access-headline">
@@ -120,7 +121,7 @@ export default function LoginPage({
             ) : (
               <button className="importdoc-access-submit" type="submit" disabled={status !== "ready" || !code.trim() || login.isPending}>
                 {(status === "loading" || login.isPending) && <span className="importdoc-access-spinner" aria-hidden="true" />}
-                {status === "loading" ? "Đang kết nối…" : login.isPending ? "Đang đăng nhập…" : "Vào ImportDoc"}
+                {status === "loading" ? "Đang kết nối…" : login.isPending ? "Đang đăng nhập…" : `Vào ${APP_NAME}`}
                 {status === "ready" && !login.isPending && <span className="importdoc-access-arrow" aria-hidden="true">→</span>}
               </button>
             )}
@@ -153,7 +154,7 @@ export default function LoginPage({
             <span aria-hidden="true">×</span>
           </button>
           <h2 id="importdoc-access-contact-title">Liên hệ xin quyền</h2>
-          <p>Liên hệ để nhận mã truy cập ImportDoc AI.</p>
+          <p>Liên hệ để nhận mã truy cập {APP_NAME}.</p>
           <div className="importdoc-access-person">
             <img src={portrait} alt="" width="72" height="72" loading="lazy" />
             <strong>{CONTACT_NAME}</strong>

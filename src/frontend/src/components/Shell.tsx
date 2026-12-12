@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { APP_NAME } from "../brand";
 import { Button, Container } from "./ui";
 
 const shipmentListPath = "/#danh-sach-lo-hang";
@@ -24,7 +25,7 @@ export function GlobalNav({
       <div className="importdoc-nav-inner">
         <Link to="/" className="importdoc-brand">
           <img className="importdoc-brand-mark" src="/importdoc-mark.png" alt="" width={40} height={40} />
-          ImportDoc AI
+          {APP_NAME}
         </Link>
         <ul className="importdoc-nav-links">
           {navigation.map(({ to, label }) => <li key={to}><Link to={to}>{label}</Link></li>)}
@@ -243,7 +244,7 @@ export function Footer() {
         </div>
         <div className="mt-12 border-t border-hairline pt-6">
           <p className="text-fine-print text-ink-48">
-            © ImportDoc AI. Bản quyền được bảo lưu.
+            © {APP_NAME}. Bản quyền được bảo lưu.
           </p>
           <p className="mt-1 text-fine-print text-ink-48">
             Số liệu trích xuất chỉ mang tính hỗ trợ — luôn kiểm tra chứng từ gốc trước khi khai báo.

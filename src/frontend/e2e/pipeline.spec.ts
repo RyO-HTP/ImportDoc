@@ -44,7 +44,7 @@ test.describe("upload and processing", () => {
 
     await page.goto("/shipments/999999999/processing");
     await page.getByLabel("Mã truy cập").fill("test-access-code");
-    await page.getByRole("button", { name: "Vào ImportDoc" }).click();
+    await page.getByRole("button", { name: "Vào NAVISTRANS-116" }).click();
 
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("region", { name: "Quản lý chứng từ nhập khẩu" })).toBeVisible();
