@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { APP_NAME } from "../brand";
 import { CONTACT_EMAIL, CONTACT_NAME, CONTACT_PHONE, CONTACT_PHONE_LINK } from "../contact";
 import createImage from "../assets/support/tao-lo-hang.png";
 import uploadImage from "../assets/support/tai-chung-tu.png";
@@ -52,7 +53,7 @@ function SupportLayout({ title, children, otherPage }: {
   const location = useLocation();
   useLayoutEffect(() => {
     const previousTitle = document.title;
-    document.title = `${title} · ImportDoc AI`;
+    document.title = `${title} · ${APP_NAME}`;
     if (location.hash) {
       document.getElementById(location.hash.slice(1))?.scrollIntoView();
     } else {

@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { DocumentSummary, SavedDeclarationComparison, VerifyDocument, VerifyRow } from "../api/types";
+import { APP_NAME } from "../brand";
 import { DocumentSource } from "../components/DocumentViewer";
 import ReviewSearch, { reviewFieldTerms, reviewSearch } from "../components/ReviewSearch";
 import {
@@ -288,7 +289,7 @@ function VerifyResult({ exportId, shipmentId }: { exportId?: number; shipmentId:
                 {visibleRows.length ? (
                   <Table minWidth={840} head={<tr>
                     <TableHeadCell>Trường thông tin</TableHeadCell>
-                    <TableHeadCell>ImportDoc AI</TableHeadCell>
+                    <TableHeadCell>{APP_NAME}</TableHeadCell>
                     <TableHeadCell>Tờ khai</TableHeadCell>
                     <TableHeadCell>Vị trí trên tờ khai</TableHeadCell>
                     <TableHeadCell>Kết quả</TableHeadCell>
@@ -329,7 +330,7 @@ function VerifyResult({ exportId, shipmentId }: { exportId?: number; shipmentId:
                           <strong>{row.label}</strong> · {row.reason}
                           {row.shipment_value || row.declaration_value ? (
                             <span className="block break-words text-ink-48">
-                              ImportDoc AI {row.shipment_value ?? "—"} · Tờ khai {row.declaration_value ?? "—"}
+                              {APP_NAME} {row.shipment_value ?? "—"} · Tờ khai {row.declaration_value ?? "—"}
                               {row.cell_ref ? ` · ${row.cell_ref}` : row.page ? ` · Trang ${row.page}` : ""}
                             </span>
                           ) : null}

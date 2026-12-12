@@ -581,7 +581,7 @@ def compare(shipment, declaration):
             if key == "hs_code":
                 comparable = bool(a.get(key) and a[key].reviewed)
                 if a.get(key) and not comparable:
-                    skip_reason = "Mã HS trong ImportDoc AI chưa được xác nhận."
+                    skip_reason = "Mã HS của lô hàng chưa được xác nhận."
             if key == "quantity_1":
                 comparable = _same(a, b, "quantity_1_unit", "unit")
             if key == "unit_price":
